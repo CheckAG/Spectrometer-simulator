@@ -17,7 +17,9 @@
    "grating_mm": 50.8,
    "n_glass": 1.5,
    "blaze_nm": null,
-   "exact_mirrors": false
+   "exact_mirrors": false,
+   "lenses": false,
+   "slit_um": null
   },
   "G": 300,
   "recommended": 300,
@@ -167,7 +169,9 @@
    "grating_mm": 50.8,
    "n_glass": 1.5,
    "blaze_nm": null,
-   "exact_mirrors": false
+   "exact_mirrors": false,
+   "lenses": false,
+   "slit_um": null
   },
   "G": 300,
   "recommended": 300,
@@ -331,7 +335,9 @@
    "grating_mm": 50.8,
    "n_glass": 1.5,
    "blaze_nm": null,
-   "exact_mirrors": true
+   "exact_mirrors": true,
+   "lenses": false,
+   "slit_um": null
   },
   "G": 300,
   "recommended": 300,
@@ -526,7 +532,9 @@
    "grating_mm": 50.8,
    "n_glass": 1.5,
    "blaze_nm": null,
-   "exact_mirrors": true
+   "exact_mirrors": true,
+   "lenses": false,
+   "slit_um": null
   },
   "G": 300,
   "recommended": 300,
@@ -724,7 +732,9 @@
    "grating_mm": 50.8,
    "n_glass": 1.5,
    "blaze_nm": null,
-   "exact_mirrors": false
+   "exact_mirrors": false,
+   "lenses": false,
+   "slit_um": null
   },
   "G": 300,
   "recommended": 300,
@@ -891,7 +901,9 @@
    "grating_mm": 50.8,
    "n_glass": 1.5,
    "blaze_nm": null,
-   "exact_mirrors": false
+   "exact_mirrors": false,
+   "lenses": false,
+   "slit_um": null
   },
   "G": 300,
   "recommended": 300,
@@ -1072,7 +1084,9 @@
    "grating_mm": 50.8,
    "n_glass": 1.5,
    "blaze_nm": null,
-   "exact_mirrors": false
+   "exact_mirrors": false,
+   "lenses": false,
+   "slit_um": null
   },
   "G": 600,
   "recommended": 300,
@@ -1212,7 +1226,9 @@
    "grating_mm": 50.8,
    "n_glass": 1.5,
    "blaze_nm": null,
-   "exact_mirrors": false
+   "exact_mirrors": false,
+   "lenses": false,
+   "slit_um": null
   },
   "G": 300,
   "recommended": 600,
@@ -1384,7 +1400,9 @@
    "grating_mm": 50.8,
    "n_glass": 1.5,
    "blaze_nm": null,
-   "exact_mirrors": false
+   "exact_mirrors": false,
+   "lenses": false,
+   "slit_um": null
   },
   "G": 300,
   "recommended": 300,
@@ -1554,7 +1572,9 @@
    "grating_mm": 50.8,
    "n_glass": 1.5,
    "blaze_nm": null,
-   "exact_mirrors": false
+   "exact_mirrors": false,
+   "lenses": false,
+   "slit_um": null
   },
   "G": 300,
   "recommended": 300,
@@ -1728,7 +1748,9 @@
    "grating_mm": 50.8,
    "n_glass": 1.5,
    "blaze_nm": 300,
-   "exact_mirrors": false
+   "exact_mirrors": false,
+   "lenses": false,
+   "slit_um": null
   },
   "G": 300,
   "recommended": 300,
@@ -1888,7 +1910,9 @@
    "grating_mm": 50.8,
    "n_glass": 1.5,
    "blaze_nm": null,
-   "exact_mirrors": false
+   "exact_mirrors": false,
+   "lenses": false,
+   "slit_um": null
   },
   "G": 2400,
   "recommended": 300,
@@ -2039,7 +2063,9 @@
    "grating_mm": 50.8,
    "n_glass": 1.5,
    "blaze_nm": null,
-   "exact_mirrors": false
+   "exact_mirrors": false,
+   "lenses": false,
+   "slit_um": null
   },
   "G": 600,
   "recommended": 600,
@@ -2189,7 +2215,9 @@
    "grating_mm": 50.8,
    "n_glass": 1.5,
    "blaze_nm": null,
-   "exact_mirrors": false
+   "exact_mirrors": false,
+   "lenses": false,
+   "slit_um": null
   },
   "G": 300,
   "recommended": 300,

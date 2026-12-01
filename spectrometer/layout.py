@@ -1,11 +1,11 @@
-"""Physical layouts (4f, Czerny–Turner) built from a design, and traced."""
+"""Physical layouts (4f, Czerny–Turner, reflective grating with lenses) built from a design, and traced."""
 
 import numpy as np
 
 from .tracer import (Lens, SphericalMirror, ExactSphericalMirror, Grating, Sensor,
-                     fan_rays, propagate_rays)
+                     fan_rays, propagate_rays, propagate_3d)
 from .config import N_RAYS, N_SOURCE_POINTS
-from .optics import Spec, Design
+from .optics import Spec, Design, diffraction_angle
 
 
 def _unit(angle):
@@ -16,6 +16,8 @@ def build_components(spec: Spec, design: Design, m=None, exact=False):
     """
     Transmissive: 4f inline, slit → F1 → grating → F2 → sensor.
     Reflective: Czerny–Turner, slit → M1 → grating → M2 → sensor.
+    Reflective with lenses: slit → F1 → grating → F2 → sensor, the two lens
+    arms at α and β from the grating normal (no folds, flat focal plane).
     `m` overrides the grating order (to trace stray orders).
     `exact` (reflective only): real spherical mirrors. The slit then sits at
     M1's tangential focus (f1·cos fold1) and the sensor on the traced
@@ -30,17 +32,18 @@ def build_components(spec: Spec, design: Design, m=None, exact=False):
     beam2 = spec.beam_mm * np.cos(beta) / np.cos(alpha)
     spread = f2 * abs(np.radians(design.beta_max - design.beta_min))
 
+    # F2 faces the centre ray, so edge wavelengths land off-centre and slanted:
+    # size it for the worse side (spread is not symmetric about the centre).
+    worst = np.radians(max(abs(design.beta_max - design.beta_center),
+                           abs(design.beta_min - design.beta_center)))
+    f2_aperture = 1.02 * (beam2 / np.cos(worst) + 2 * f2 * np.tan(worst))
+
     if spec.transmissive:
         # Tracer measures β with the opposite sign to optics.py, hence −(α + β).
         out_dir = -(alpha + beta)
         theta_elem = -out_dir                     # F2 and sensor face the centre ray
         p_f2 = np.array([2 * f1, 0]) + f2 * _unit(out_dir)
         p_sensor = p_f2 + f2 * _unit(out_dir)
-        # F2 faces the centre ray, so edge wavelengths land off-centre and slanted:
-        # size it for the worse side (spread is not symmetric about the centre).
-        worst = np.radians(max(abs(design.beta_max - design.beta_center),
-                               abs(design.beta_min - design.beta_center)))
-        f2_aperture = 1.02 * (beam2 / np.cos(worst) + 2 * f2 * np.tan(worst))
         components = [
             Lens(f=f1, aperture=spec.beam_mm, pos=[f1, 0], theta=0, name="F1"),
             Grating(ngroves=design.G, aperture=spec.grating_mm, pos=[2 * f1, 0],
@@ -49,6 +52,19 @@ def build_components(spec: Spec, design: Design, m=None, exact=False):
             Sensor(aperture=spec.sensor_mm, pos=p_sensor, theta=theta_elem),
         ]
         slit_pos, slit_dir = np.zeros(2), 0.0
+    elif spec.lenses:
+        # Same grating placement as the Czerny–Turner below; each lens sits on
+        # its arm facing the grating, slit and sensor one focal length beyond.
+        to_f1, to_f2 = alpha - np.pi / 2, beta - np.pi / 2
+        slit_dir = to_f1 + np.pi                  # slit → F1 → grating
+        slit_pos = 2 * f1 * _unit(to_f1)
+        components = [
+            Lens(f=f1, aperture=spec.beam_mm, pos=f1 * _unit(to_f1), theta=-slit_dir, name="F1"),
+            Grating(ngroves=design.G, aperture=spec.grating_mm, pos=[0, 0],
+                    theta=-np.pi / 2, m=m, transmissive=False),
+            Lens(f=f2, aperture=f2_aperture, pos=f2 * _unit(to_f2), theta=-to_f2, name="F2"),
+            Sensor(aperture=spec.sensor_mm, pos=2 * f2 * _unit(to_f2), theta=-to_f2),
+        ]
     else:
         # Czerny–Turner: grating at the origin, normal pointing down (−y).
         # M1 sits at angle α from the normal (right), M2 at β (left for β < 0).
@@ -124,10 +140,10 @@ def aberration_blur(spec: Spec, design: Design, n_wl=9, n_rays=201):
     Spectral blur (nm, FWHM-equivalent 2.355·σ) that the mirrors add, per
     wavelength: a point on the slit traced through exact mirrors, its RMS
     spot width on the sensor divided by the traced linear dispersion.
-    Returns (wavelengths_nm, blur_nm). Transmissive layouts use ideal lenses: zeros.
+    Returns (wavelengths_nm, blur_nm). Lens layouts use ideal lenses: zeros.
     """
     wls = np.linspace(spec.wl_min, spec.wl_max, n_wl)
-    if spec.transmissive:
+    if not spec.czerny_turner:
         return wls, np.zeros(n_wl)
     components, slit = build_components(spec, design, exact=True)
     rays = fan_rays(slit.mean(axis=1)[:, None], components[0], n_rays)
@@ -153,6 +169,67 @@ def trace(spec: Spec, design: Design, wavelengths_nm, m=None, exact=False):
     n = len(rays)
     wl = np.repeat(np.asarray(wavelengths_nm, dtype=float) * 1e-9, n)
     return components, propagate_rays(components, np.tile(rays, (len(wavelengths_nm), 1)), lmb=wl)
+
+
+def hexapolar_pupil(rings=6):
+    """Unit-disc sample points (u, v): 1 + 6 + 12 + … rays; rings=6 gives 127."""
+    u, v = [0.0], [0.0]
+    for k in range(1, rings + 1):
+        phi = 2 * np.pi * np.arange(6 * k) / (6 * k)
+        u += list(k / rings * np.cos(phi))
+        v += list(k / rings * np.sin(phi))
+    return np.array(u), np.array(v)
+
+
+def spot_analysis(spec: Spec, design: Design, wavelengths_nm, exact=False, rings=6):
+    """
+    Geometric spot diagrams at the sensor, as in a lens-design report: a point
+    at the slit centre, a hexapolar pupil filling the collimator, traced in 3-D
+    (propagate_3d). Per wavelength (list of dicts):
+      dx_um, dz_um — hits relative to the centroid, along the dispersion (x)
+                     and the slit height (z); n / n_rays — rays that arrive;
+      rms_x, rms_y, rms_r, geo — RMS along x, along z, radial, and the largest
+                     radius (µm); airy — Airy radius 1.22·λ·N (µm), N = f2 / beam;
+      aberration_nm — 2.355·RMSx / |dx/dλ|, the spectral blur only x causes;
+      centroid_mm  — centroid along the sensor; defocus_mm — best focus
+                     (tangential, layout._best_focus) minus the sensor plane.
+    """
+    components, slit = build_components(spec, design, exact=exact)
+    first, sensor = components[0], components[-1]
+    source = np.r_[slit.mean(axis=1), 0.0]
+    u, v = hexapolar_pupil(rings)
+    h = 0.999 * first.aperture / 2
+    along = np.array([np.sin(first.theta), np.cos(first.theta)])   # element's in-plane axis
+    target = np.vstack([first.pos[0] + h * u * along[0], first.pos[1] + h * u * along[1], h * v])
+    d = target - source[:, None]
+    d /= np.sqrt((d ** 2).sum(0))
+    wls = np.asarray(wavelengths_nm, dtype=float)
+    n = len(u)
+    hits = propagate_3d(components, np.tile(source[:, None], (1, n * len(wls))), np.tile(d, (1, len(wls))),
+                        np.repeat(wls * 1e-9, n))
+    y, z = hits[1].reshape(len(wls), n), hits[2].reshape(len(wls), n)
+    with np.errstate(invalid="ignore"):
+        centroid = np.nanmean(y, axis=1)
+    dx_dl = np.gradient(centroid, wls) if len(wls) > 1 else np.array([np.nan])
+    beta = np.radians(diffraction_angle(wls, design.G, design.alpha, spec.m))
+    beam2 = spec.beam_mm * np.cos(beta) / np.cos(np.radians(design.alpha))
+    spots = []
+    for k, wl in enumerate(wls):
+        ok = np.isfinite(y[k]) & np.isfinite(z[k])
+        dx, dz = (y[k, ok] - y[k, ok].mean()) * 1e3, (z[k, ok] - z[k, ok].mean()) * 1e3
+        focus = _best_focus(components[:-1], source[:2], wl)
+        defocus = (sensor.H @ np.r_[focus, 1.0])[0]
+        rms_x = float(np.sqrt(np.mean(dx ** 2))) if ok.any() else float("nan")
+        spots.append(dict(
+            wl=float(wl), dx_um=dx, dz_um=dz, n=int(ok.sum()), n_rays=n,
+            rms_x=rms_x, rms_y=float(np.sqrt(np.mean(dz ** 2))) if ok.any() else float("nan"),
+            rms_r=float(np.sqrt(np.mean(dx ** 2 + dz ** 2))) if ok.any() else float("nan"),
+            geo=float(np.sqrt(dx ** 2 + dz ** 2).max()) if ok.any() else float("nan"),
+            airy=float(1.22 * wl * 1e-3 * spec.f2 / beam2[k]),
+            aberration_nm=float(2.355 * rms_x * 1e-3 / abs(dx_dl[k])),
+            centroid_mm=float(centroid[k]), defocus_mm=float(defocus),
+            defocus_blur_um=float(abs(defocus) * beam2[k] / spec.f2 * 1e3)))
+    return spots
 
 
 def sensor_hits(components, bundles):

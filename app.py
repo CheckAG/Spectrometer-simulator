@@ -16,24 +16,27 @@ from spectrometer.config import (
     FOCAL_LENGTH_MIN, FOCAL_LENGTH_MAX, INCLUDED_ANGLE_MIN, INCLUDED_ANGLE_MAX,
     LENS_APERTURE, GRATING_APERTURE,
 )
+from spectrometer.layout import spot_analysis
 from spectrometer.optics import (Spec, analyze, recommend_groove_density, detector_signal, line_dip,
-                    HG_AR_LINES, blaze_efficiency, default_blaze_wavelength)
-from spectrometer.plot import ray_figure, detector_figure, efficiency_figure
+                    HG_AR_LINES, blaze_efficiency, default_blaze_wavelength, resolution_across)
+from spectrometer.plot import (ray_figure, detector_figure, efficiency_figure, resolution_figure,
+                               spot_figure, rms_figure, sensor_strip_figure)
 
 st.set_page_config(page_title="Spectrometer Designer", page_icon="🔭", layout="wide")
 
 # ── State ────────────────────────────────────────────────────────────────────
 # Every input lives in st.session_state under the key below and is mirrored to
 # the URL query string, so a design can be shared by copying the link.
-# "angle" and "G" are None while they follow the computed/recommended value.
+# "angle", "G", "blaze" and "slit" are None while they follow the computed value.
+OPTICS = ["Mirrors", "Lenses"]   # what collimates and images around a reflective grating
 DEFAULTS = {
-    "grating_type": DEFAULT_GRATING_TYPE,
+    "grating_type": DEFAULT_GRATING_TYPE, "optics": OPTICS[0],
     "wl_min": DEFAULT_SPAN_START, "wl_max": DEFAULT_SPAN_END,
     "resolution": DEFAULT_SPECTRAL_RES,
     "pixel_um": DEFAULT_PIXEL_SIZE, "n_pixels": DEFAULT_N_PIXELS, "sampling": DEFAULT_SAMPLING,
     "f1": DEFAULT_F1, "f2": DEFAULT_F2,
     "beam_mm": LENS_APERTURE, "exact": False,
-    "angle": None, "G": None, "blaze": None,
+    "angle": None, "G": None, "blaze": None, "slit": None,
 }
 LIMITS = {
     "wl_min": (WAVELENGTH_MIN, WAVELENGTH_MAX), "wl_max": (WAVELENGTH_MIN, WAVELENGTH_MAX),
@@ -43,6 +46,7 @@ LIMITS = {
     "f2": (FOCAL_LENGTH_MIN, FOCAL_LENGTH_MAX),
     "angle": (INCLUDED_ANGLE_MIN, INCLUDED_ANGLE_MAX),
     "blaze": (WAVELENGTH_MIN, WAVELENGTH_MAX), "beam_mm": (2.0, GRATING_APERTURE),
+    "slit": (1.0, 2000.0),
 }
 ss = st.session_state
 
@@ -60,6 +64,8 @@ def parse(key, raw):
             return raw == "True"
         if key == "grating_type":
             return raw if raw in GRATING_TYPES else None
+        if key == "optics":
+            return raw if raw in OPTICS else None
         if key == "G":
             return int(raw) if int(raw) in GROOVE_OPTIONS else None
         return clamp(key, float(raw))
@@ -79,7 +85,7 @@ if "loaded" not in ss:
 def apply_fix(fix):
     """Button callback: write a fix's Spec overrides into the inputs."""
     for field, value in fix.items():
-        key = {"included_deg": "angle", "blaze_nm": "blaze"}.get(field, field)
+        key = {"included_deg": "angle", "blaze_nm": "blaze", "slit_um": "slit"}.get(field, field)
         ss[key] = None if value is None else clamp(key, value)
 
 
@@ -113,8 +119,16 @@ with st.sidebar:
     st.subheader("Optics")
     st.radio("Grating", GRATING_TYPES, horizontal=True, key="grating_type",
              on_change=follow_computed, args=("angle",),
-             help="Transmissive: 4f layout with lenses. Reflective: Czerny–Turner with "
-                  "concave mirrors.")
+             help="Transmissive: 4f layout with lenses. Reflective: concave mirrors "
+                  "(Czerny–Turner) or lenses around a reflection grating.")
+    if ss.grating_type != GRATING_TYPE_TRANSMISSIVE:
+        st.radio("Collimating & imaging optics", OPTICS, horizontal=True, key="optics",
+                 on_change=follow_computed, args=("angle",),
+                 format_func=lambda o: "Mirrors (Czerny–Turner)" if o == "Mirrors" else o,
+                 help="Mirrors: folded Czerny–Turner, compact, achromatic, off-axis "
+                      "aberrations. Lenses: each lens on its own arm from the grating, "
+                      "on-axis (no fold), flat focal plane; real lenses add chromatic focus shift.")
+    czerny_turner = ss.grating_type != GRATING_TYPE_TRANSMISSIVE and ss.optics == "Mirrors"
     c1, c2 = st.columns(2)
     c1.number_input("f1, collimator (mm)", *LIMITS["f1"], step=5.0, key="f1")
     c2.number_input("f2, focusing (mm)", *LIMITS["f2"], step=5.0, key="f2",
@@ -124,10 +138,11 @@ with st.sidebar:
                          "Narrower = slower optics (f/number = f1 / beam): less aberration "
                          "and less light.")
     st.toggle("Exact mirrors (aberrations)", key="exact",
-              disabled=ss.grating_type == GRATING_TYPE_TRANSMISSIVE,
+              disabled=not czerny_turner,
               help="Czerny–Turner only. Trace real spherical mirrors instead of ideal ones: "
                    "spherical aberration, coma and the off-axis focus shift blur the spectrum. "
                    "The sensor is placed at the traced best focus.")
+    slit_slot = st.container()   # filled once the computed slit is known
     slots["optics"] = st.container()
 
     angle_slot = st.container()   # filled once the computed angle is known
@@ -141,8 +156,9 @@ if ss.wl_min >= ss.wl_max:
 spec = Spec(wl_min=ss.wl_min, wl_max=ss.wl_max, resolution=ss.resolution,
             pixel_um=ss.pixel_um, n_pixels=int(ss.n_pixels), sampling=ss.sampling,
             f1=ss.f1, f2=ss.f2, included_deg=ss.angle, blaze_nm=ss.blaze,
-            beam_mm=ss.beam_mm, exact_mirrors=ss.exact,
-            transmissive=ss.grating_type == GRATING_TYPE_TRANSMISSIVE, m=DIFFRACTION_ORDER)
+            beam_mm=ss.beam_mm, exact_mirrors=ss.exact, slit_um=ss.slit,
+            transmissive=ss.grating_type == GRATING_TYPE_TRANSMISSIVE,
+            lenses=ss.optics == "Lenses", m=DIFFRACTION_ORDER)
 recommended = recommend_groove_density(spec)
 G = ss.G or recommended.G
 design = analyze(spec, G)
@@ -150,6 +166,23 @@ computed_angle = analyze(replace(spec, included_deg=None, exact_mirrors=False), 
                          fixes=False).included_deg
 exact = bool(design.aberration_wl)               # mirror blur traced into the resolution
 resolution = design.resolution
+auto_slit = analyze(replace(spec, slit_um=None, exact_mirrors=False), G, fixes=False).slit_um
+image_px = spec.sampling * design.slit_um / auto_slit   # slit image width on the sensor
+
+with slit_slot:
+    # Shows the slit sized for `sampling` pixels until the user types a width.
+    ss.slit_input = ss.slit if ss.slit is not None else round(auto_slit, 1)
+    st.number_input("Slit width (µm)", *LIMITS["slit"], step=5.0, key="slit_input",
+                    on_change=lambda: ss.update(slit=ss.slit_input),
+                    help="Computed: the width whose image spans the chosen pixels per resolution "
+                         "element. Set it to a slit you own: wider = more light, coarser "
+                         "resolution; an image under 2 pixels is limited by the detector.")
+    if ss.slit is None:
+        st.caption(f"Computed for {spec.sampling:g} px. Type a width to override.")
+    else:
+        c1, c2 = st.columns([3, 2])
+        c1.caption(f"Manual · {image_px:.1f} px · computed {auto_slit:.1f} µm")
+        c2.button("Use computed", key="slit_reset", on_click=follow_computed, args=("slit",))
 
 with angle_slot:
     # The slider shows the computed angle until the user moves it.
@@ -158,7 +191,7 @@ with angle_slot:
               on_change=lambda: ss.update(angle=ss.angle_slider),
               help="Angle between the beam arriving at the grating and the diffracted beam. "
                    "Computed: 0° transmissive (symmetric, best efficiency); reflective = "
-                   "smallest angle at which M1 and M2 clear, + 5°.")
+                   "smallest angle at which the two arms (M1/M2 or F1/F2) clear, + 5°.")
     if ss.angle is None:
         st.caption(f"Computed for {G} lines/mm. Drag to override.")
     else:
@@ -199,14 +232,16 @@ st.sidebar.link_button("✨ Open in the interactive bench", f"{WEB_APP}?{design_
 
 # ── Warnings next to their inputs ────────────────────────────────────────────
 SECTION = {"wl_min": "spectrum", "wl_max": "spectrum", "resolution": "spectrum",
-           "n_pixels": "detector", "f2": "optics", "included_deg": "optics", "blaze_nm": "optics"}
+           "n_pixels": "detector", "f2": "optics", "included_deg": "optics", "blaze_nm": "optics",
+           "slit_um": "optics"}
 for issue in design.warnings:
     with slots[SECTION.get(issue.field, "optics")]:
         st.caption(f"⚠️ {issue.split('. ')[0].split('; ')[0]}")
 
 # ── Main panel ───────────────────────────────────────────────────────────────
 st.title("Spectrometer Designer")
-kind = "4f transmissive" if spec.transmissive else "Czerny–Turner"
+kind = ("4f transmissive" if spec.transmissive else
+        "Czerny–Turner" if spec.czerny_turner else "Reflective grating with lenses")
 st.caption(f"{kind} · {spec.wl_min:g}–{spec.wl_max:g} nm · {G} lines/mm · "
            f"{spec.n_pixels} × {spec.pixel_um:g} µm sensor")
 
@@ -225,7 +260,9 @@ k[1].metric("Sensor used", f"{fmt(design.spectrum_mm / spec.sensor_mm * 100, 0)}
 k[2].metric("Grating", f"{G} l/mm",
             delta=f"blaze {fmt(design.blaze_angle, 1)}° @ {design.blaze_nm:.0f} nm",
             delta_color="off", border=True)
-k[3].metric("Slit width", f"{fmt(design.slit_um, 1)} µm", border=True)
+k[3].metric("Slit width", f"{fmt(design.slit_um, 1)} µm",
+            delta=f"{'manual' if spec.slit_um else 'computed'} · image {image_px:.1f} px",
+            delta_color="off", border=True)
 k[4].metric("Included angle", f"{fmt(design.included_deg, 0)}°",
             delta=f"α {fmt(design.alpha, 1)}°", delta_color="off", border=True)
 
@@ -241,8 +278,8 @@ if design.warnings:
 else:
     st.success("Design meets the target and fits the sensor.", icon="✅")
 
-trace_tab, detector_tab, values_tab, learn_tab, export_tab = st.tabs(
-    ["Ray trace", "Detector", "Design values", "How it works", "Share & export"])
+trace_tab, quality_tab, detector_tab, values_tab, learn_tab, export_tab = st.tabs(
+    ["Ray trace", "Image quality", "Detector", "Design values", "How it works", "Share & export"])
 
 with trace_tab:
     show_stray = st.toggle("Show stray orders (0 and 2)", value=True)
@@ -254,6 +291,58 @@ with trace_tab:
                    "wavelength and order; click a legend entry to hide an order.")
     else:
         st.error("No valid geometry for this grating — nothing to trace.")
+
+with quality_tab:
+    if not design.ok:
+        st.error("No valid geometry for this grating — nothing to trace.")
+    else:
+        # One 3-D spot trace (slit centre, 127-ray hexapolar pupil) drives this whole tab.
+        wls = np.linspace(spec.wl_min, spec.wl_max, 25)
+        spots = spot_analysis(spec, design, wls, exact=exact)
+        curve = resolution_across(spec, design, wls, [s["aberration_nm"] for s in spots])
+        best, worst = int(np.nanargmin(curve["total"])), int(np.nanargmax(curve["total"]))
+        q = st.columns(5)
+        q[0].metric("Plate scale", f"{np.nanmin(curve['rld']):.1f}–{np.nanmax(curve['rld']):.1f}",
+                    delta="nm/mm, local", delta_color="off", border=True)
+        q[1].metric("Spectrum on sensor", f"{design.spectrum_mm:.2f} mm",
+                    delta=f"{design.spectrum_mm / spec.sensor_mm:.0%} of {spec.sensor_mm:.2f} mm",
+                    delta_color="off", border=True)
+        q[2].metric("Best Δλ", f"{curve['total'][best]:.2f} nm", delta=f"@ {wls[best]:.0f} nm",
+                    delta_color="off", border=True)
+        q[3].metric("Worst Δλ", f"{curve['total'][worst]:.2f} nm", delta=f"@ {wls[worst]:.0f} nm",
+                    delta_color="off", border=True)
+        q[4].metric("Airy radius", f"{spots[0]['airy']:.1f}–{spots[-1]['airy']:.1f} µm",
+                    delta="diffraction floor", delta_color="off", border=True)
+
+        st.markdown("#### Where each wavelength lands")
+        st.plotly_chart(sensor_strip_figure(spots[::4], spec.sensor_mm, spec.n_pixels), width="stretch")
+
+        st.markdown("#### Spectral resolution across the span")
+        st.plotly_chart(resolution_figure(curve, spec.resolution), width="stretch")
+        note = ""
+        if exact:
+            gap = np.nanmax(curve["aberration"]) / np.nanmax(design.aberration_nm) - 1
+            note = (f" The mirror term here comes from the whole round pupil, {gap:+.0%} against the "
+                    f"in-plane ray fan behind the headline resolution: the fan over-weights the "
+                    f"pupil edge, and it misses the skew rays, which add blur along the dispersion.")
+        st.caption("Δλ (FWHM) at each wavelength = slit image ⊕ grating limit ⊕ aberration blur "
+                   "(2.355·RMSx divided by the local dispersion). The slit term is the same in nm "
+                   "everywhere: the slit image and the dispersion both grow with 1/cos β." + note)
+
+        st.markdown("#### RMS spot size vs wavelength")
+        st.plotly_chart(rms_figure(spots, spec.pixel_um), width="stretch")
+        st.caption("Only the blur along the dispersion axis (RMSx) costs resolution; RMSy, along "
+                   "the slit, only costs light on a short sensor (show it from the legend).")
+
+        st.markdown("#### Spot diagrams")
+        shown = spots[::4]
+        st.plotly_chart(spot_figure(shown, spec.pixel_um, curve["total"][::4]), width="stretch")
+        st.caption(f"Slit-centre point, {shown[0]['n_rays']} hexapolar pupil rays per wavelength, "
+                   f"traced in 3-D and plotted relative to the spot centroid, all on one scale. "
+                   f"Horizontal = dispersion, vertical = along the slit. Dashed ring = RMS radius, "
+                   f"white dot = Airy disk (1.22·λ·f/#), grey square = one {spec.pixel_um:g} µm "
+                   f"pixel. Δλ is the FWHM resolution element at that wavelength. Geometric "
+                   f"trace: the Airy disk is computed, not propagated.")
 
 with detector_tab:
     source = st.segmented_control("Light source", ["Hg–Ar lamp", "Custom lines"],
@@ -319,13 +408,15 @@ with values_tab:
         ("Angles", "Incidence α", fmt(design.alpha, 2), "°"),
         ("Angles", f"β at {spec.wl_min:g} nm", fmt(design.beta_min, 2), "°"),
         ("Angles", f"β at {spec.wl_max:g} nm", fmt(design.beta_max, 2), "°"),
-        ("Optics", "Slit width", fmt(design.slit_um, 1), "µm"),
+        ("Optics", "Layout", kind, ""),
+        ("Optics", "Slit width" + (" (manual)" if spec.slit_um else ""), fmt(design.slit_um, 1), "µm"),
+        ("Optics", "Slit image on the sensor", fmt(image_px, 1), "px"),
         ("Optics", "Beam diameter (f1 f/number)", f"{spec.beam_mm:g} (f/{spec.f1 / spec.beam_mm:.1f})", "mm"),
         ("Optics", "Reciprocal linear dispersion", fmt(design.rld, 2), "nm/mm"),
         ("Optics", "Spectrum length", fmt(design.spectrum_mm, 2), "mm"),
         ("Optics", "Sensor length", fmt(spec.sensor_mm, 2), "mm"),
     ]
-    if not spec.transmissive:
+    if spec.czerny_turner:
         rows += [("Optics", "M1 off-axis angle", fmt(design.fold1, 1), "°"),
                  ("Optics", "M2 off-axis angle (detector tilt)", fmt(design.fold2, 1), "°")]
     if exact:
