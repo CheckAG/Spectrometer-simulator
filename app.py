@@ -16,11 +16,12 @@ from spectrometer.config import (
     FOCAL_LENGTH_MIN, FOCAL_LENGTH_MAX, INCLUDED_ANGLE_MIN, INCLUDED_ANGLE_MAX,
     LENS_APERTURE, GRATING_APERTURE,
 )
+from spectrometer import parts
 from spectrometer.layout import spot_analysis
 from spectrometer.optics import (Spec, analyze, recommend_groove_density, detector_signal, line_dip,
                     HG_AR_LINES, blaze_efficiency, default_blaze_wavelength, resolution_across)
 from spectrometer.plot import (ray_figure, detector_figure, efficiency_figure, resolution_figure,
-                               spot_figure, rms_figure, sensor_strip_figure)
+                               spot_figure, rms_figure, sensor_strip_figure, budget_figure)
 
 st.set_page_config(page_title="Spectrometer Designer", page_icon="🔭", layout="wide")
 
@@ -37,7 +38,12 @@ DEFAULTS = {
     "f1": DEFAULT_F1, "f2": DEFAULT_F2,
     "beam_mm": LENS_APERTURE, "exact": False,
     "angle": None, "G": None, "blaze": None, "slit": None,
+    # Catalogue part ids (spectrometer/parts.py); None = ideal / custom.
+    "lens1": None, "lens2": None, "mirror1": None, "mirror2": None, "grating_part": None,
+    "sensor": None, "slit_part": None, "fiber": None,
 }
+PART_KINDS = {"lens1": "lenses", "lens2": "lenses", "mirror1": "mirrors", "mirror2": "mirrors",
+              "grating_part": "gratings", "sensor": "sensors", "slit_part": "slits", "fiber": "fibers"}
 LIMITS = {
     "wl_min": (WAVELENGTH_MIN, WAVELENGTH_MAX), "wl_max": (WAVELENGTH_MIN, WAVELENGTH_MAX),
     "resolution": (SPECTRAL_RES_MIN, SPECTRAL_RES_MAX),
@@ -66,11 +72,20 @@ def parse(key, raw):
             return raw if raw in GRATING_TYPES else None
         if key == "optics":
             return raw if raw in OPTICS else None
+        if key in PART_KINDS:
+            return raw if raw in parts.ids(PART_KINDS[key]) else None
         if key == "G":
             return int(raw) if int(raw) in GROOVE_OPTIONS else None
         return clamp(key, float(raw))
     except (TypeError, ValueError):
         return None
+
+
+def use_sensor():
+    """Sensor picked from the catalogue: its pixels replace the custom inputs."""
+    if ss.sensor:
+        part = parts.sensor(ss.sensor)
+        ss.pixel_um, ss.n_pixels = float(part["pixel_um"]), int(part["n_pixels"])
 
 
 if "loaded" not in ss:
@@ -80,17 +95,46 @@ if "loaded" not in ss:
         ss[key] = default if parsed is None else parsed
     if ss.wl_min >= ss.wl_max:
         ss.wl_min, ss.wl_max = DEFAULT_SPAN_START, DEFAULT_SPAN_END
+    use_sensor()                                     # a sensor in the link sets the pixels
 
 
 def apply_fix(fix):
     """Button callback: write a fix's Spec overrides into the inputs."""
     for field, value in fix.items():
         key = {"included_deg": "angle", "blaze_nm": "blaze", "slit_um": "slit"}.get(field, field)
-        ss[key] = None if value is None else clamp(key, value)
+        ss[key] = value if value is None or key not in LIMITS else clamp(key, value)
 
 
 def follow_computed(key):
     ss[key] = None
+
+
+def lens_label(part_id):
+    if part_id is None:
+        return "Ideal lens (set f below)"
+    part = parts.lens(part_id)
+    return f"{part_id} · {part['vendor']} · {part['kind']} f = {part['f_nominal']:g} mm"
+
+
+def part_label(kind, none_text):
+    """format_func for a catalogue selectbox."""
+    def label(part_id):
+        if part_id is None:
+            return none_text
+        p = parts.part(kind, part_id)
+        detail = {"mirrors": lambda: f"f = {p['f']:g} mm, Ø{p['diameter']:g} mm, silver",
+                  "gratings": lambda: f"{p['G']}/mm · {p['blaze_nm']:.0f} nm blaze · {p['size_mm'][0]:g} mm",
+                  "slits": lambda: f"{p['width_um']:g} µm × {p['height_mm']:g} mm",
+                  "fibers": lambda: f"Ø{p['core_um']:g} µm core, NA {p['na']}"}[kind]()
+        return f"{part_id} · {p['vendor']} · {detail}"
+    return label
+
+
+def sensor_label(part_id):
+    if part_id is None:
+        return "Custom (set pixels below)"
+    part = parts.sensor(part_id)
+    return f"{part_id} · {part['vendor']} · {part['n_pixels']} × {part['pixel_um']:g} µm"
 
 
 # ── Inputs (sidebar) ─────────────────────────────────────────────────────────
@@ -109,12 +153,29 @@ with st.sidebar:
     slots["spectrum"] = st.container()
 
     st.subheader("Detector")
+    st.selectbox("Sensor", [None] + list(parts.catalog()["sensor_by_id"]), key="sensor",
+                 format_func=sensor_label, on_change=use_sensor, placeholder=sensor_label(None),
+                 help="A catalogue sensor sets the pixel pitch and count, and its pixel height "
+                      "clips the spots along the slit.")
     c1, c2 = st.columns(2)
-    c1.number_input("Pixel pitch (µm)", *LIMITS["pixel_um"], step=0.5, key="pixel_um")
-    c2.number_input("Pixels", *LIMITS["n_pixels"], step=64, key="n_pixels")
+    c1.number_input("Pixel pitch (µm)", *LIMITS["pixel_um"], step=0.5, key="pixel_um",
+                    disabled=ss.sensor is not None)
+    c2.number_input("Pixels", *LIMITS["n_pixels"], step=64, key="n_pixels",
+                    disabled=ss.sensor is not None)
     st.slider("Pixels per resolution element", *LIMITS["sampling"], step=0.5, key="sampling",
               help="2 = Nyquist minimum, 3 = common practice.")
     slots["detector"] = st.container()
+
+    st.subheader("Light input")
+    st.selectbox("Fibre", [None] + parts.ids("fibers"), key="fiber",
+                 format_func=part_label("fibers", "None (free-space slit)"), placeholder="None (free-space slit)",
+                 help="A fibre-fed input: its NA sets how wide the beam is at the collimator, and "
+                      "its core is the entrance slit unless a slit is placed in front of it.")
+    st.selectbox("Slit", [None] + parts.ids("slits"), key="slit_part",
+                 format_func=part_label("slits", "Custom width (below)"), placeholder="Custom width (below)",
+                 help="A Thorlabs mounted slit: sets the slit width; its 3 mm height (or the fibre "
+                      "core) sets how tall the slit image is on the pixels.")
+    slit_slot = st.container()   # filled once the computed slit is known
 
     st.subheader("Optics")
     st.radio("Grating", GRATING_TYPES, horizontal=True, key="grating_type",
@@ -129,20 +190,44 @@ with st.sidebar:
                       "aberrations. Lenses: each lens on its own arm from the grating, "
                       "on-axis (no fold), flat focal plane; real lenses add chromatic focus shift.")
     czerny_turner = ss.grating_type != GRATING_TYPE_TRANSMISSIVE and ss.optics == "Mirrors"
+    has_lenses = ss.grating_type == GRATING_TYPE_TRANSMISSIVE or ss.optics == "Lenses"
+    if has_lenses:
+        options = [None] + parts.lens_options()
+        st.selectbox("F1, collimating lens", options, key="lens1", format_func=lens_label,
+                     placeholder=lens_label(None),
+                     help="A Thorlabs or Edmund Optics lens, traced surface by surface from its "
+                          "Zemax prescription (colour focus shift, spherical aberration, field "
+                          "curvature). Ideal = a perfect lens of focal length f1.")
+        st.selectbox("F2, focusing lens", options, key="lens2", format_func=lens_label,
+                     placeholder=lens_label(None))
+        centre = (ss.wl_min + ss.wl_max) / 2
+        for key, lens_key in (("f1", "lens1"), ("f2", "lens2")):
+            if ss[lens_key]:                         # shown as the lens's EFL at the span centre
+                ss[key] = round(float(parts.efl(ss[lens_key], centre)), 2)
+    if czerny_turner:
+        options = [None] + parts.ids("mirrors")
+        label = part_label("mirrors", "Ideal mirror (set f below)")
+        st.selectbox("M1, collimating mirror", options, key="mirror1", format_func=label,
+                     placeholder="Ideal mirror (set f below)",
+                     help="A Thorlabs Ø1\" protected-silver concave mirror: fixes f, its size "
+                          "limits the beam and the spectrum it can catch, its coating the light.")
+        st.selectbox("M2, focusing mirror", options, key="mirror2", format_func=label,
+                     placeholder="Ideal mirror (set f below)")
+        for key, mirror_key in (("f1", "mirror1"), ("f2", "mirror2")):
+            if ss[mirror_key]:
+                ss[key] = parts.part("mirrors", ss[mirror_key])["f"]
+    fixed1 = (has_lenses and ss.lens1 is not None) or (czerny_turner and ss.mirror1 is not None)
+    fixed2 = (has_lenses and ss.lens2 is not None) or (czerny_turner and ss.mirror2 is not None)
     c1, c2 = st.columns(2)
-    c1.number_input("f1, collimator (mm)", *LIMITS["f1"], step=5.0, key="f1")
-    c2.number_input("f2, focusing (mm)", *LIMITS["f2"], step=5.0, key="f2",
+    c1.number_input("f1, collimator (mm)", *LIMITS["f1"], step=5.0, key="f1", disabled=fixed1)
+    c2.number_input("f2, focusing (mm)", *LIMITS["f2"], step=5.0, key="f2", disabled=fixed2,
                     help="Longer f2 spreads the spectrum more: finer resolution, longer spectrum.")
-    st.number_input("Beam diameter (mm)", *LIMITS["beam_mm"], step=1.0, key="beam_mm",
-                    help="Collimated beam width, set by the collimator's clear aperture. "
-                         "Narrower = slower optics (f/number = f1 / beam): less aberration "
-                         "and less light.")
+    beam_slot = st.container()   # a fibre sets the beam: shown once computed
     st.toggle("Exact mirrors (aberrations)", key="exact",
               disabled=not czerny_turner,
               help="Czerny–Turner only. Trace real spherical mirrors instead of ideal ones: "
                    "spherical aberration, coma and the off-axis focus shift blur the spectrum. "
                    "The sensor is placed at the traced best focus.")
-    slit_slot = st.container()   # filled once the computed slit is known
     slots["optics"] = st.container()
 
     angle_slot = st.container()   # filled once the computed angle is known
@@ -158,26 +243,41 @@ spec = Spec(wl_min=ss.wl_min, wl_max=ss.wl_max, resolution=ss.resolution,
             f1=ss.f1, f2=ss.f2, included_deg=ss.angle, blaze_nm=ss.blaze,
             beam_mm=ss.beam_mm, exact_mirrors=ss.exact, slit_um=ss.slit,
             transmissive=ss.grating_type == GRATING_TYPE_TRANSMISSIVE,
-            lenses=ss.optics == "Lenses", m=DIFFRACTION_ORDER)
+            lenses=ss.optics == "Lenses", m=DIFFRACTION_ORDER,
+            **{key: ss[key] for key in PART_KINDS})
 recommended = recommend_groove_density(spec)
-G = ss.G or recommended.G
+G = recommended.G if spec.grating_used else ss.G or recommended.G
 design = analyze(spec, G)
 computed_angle = analyze(replace(spec, included_deg=None, exact_mirrors=False), G,
                          fixes=False).included_deg
-exact = bool(design.aberration_wl)               # mirror blur traced into the resolution
+exact = bool(design.aberration_wl)               # real-optics blur traced into the resolution
 resolution = design.resolution
-auto_slit = analyze(replace(spec, slit_um=None, exact_mirrors=False), G, fixes=False).slit_um
+auto_slit = analyze(replace(spec, slit_um=None, slit_part=None, fiber=None, trace=False), G,
+                    fixes=False).slit_um
 image_px = spec.sampling * design.slit_um / auto_slit   # slit image width on the sensor
+
+with beam_slot:
+    if spec.fiber:
+        ss.beam_mm = round(spec.beam_mm, 2)
+    st.number_input("Beam diameter (mm)", *LIMITS["beam_mm"], step=1.0, key="beam_mm",
+                    disabled=bool(spec.fiber),
+                    help="Collimated beam width, set by the collimator's clear aperture (with a "
+                         "fibre: by its NA). Narrower = slower optics (f/number = f1 / beam): "
+                         "less aberration and less light.")
 
 with slit_slot:
     # Shows the slit sized for `sampling` pixels until the user types a width.
-    ss.slit_input = ss.slit if ss.slit is not None else round(auto_slit, 1)
-    st.number_input("Slit width (µm)", *LIMITS["slit"], step=5.0, key="slit_input",
+    by_part = bool(spec.slit_part or (spec.fiber and ss.slit is None))
+    ss.slit_input = spec.slit_um if by_part else ss.slit if ss.slit is not None else round(auto_slit, 1)
+    st.number_input("Slit width (µm)", *LIMITS["slit"], step=5.0, key="slit_input", disabled=by_part,
                     on_change=lambda: ss.update(slit=ss.slit_input),
                     help="Computed: the width whose image spans the chosen pixels per resolution "
                          "element. Set it to a slit you own: wider = more light, coarser "
                          "resolution; an image under 2 pixels is limited by the detector.")
-    if ss.slit is None:
+    if by_part:
+        st.caption(f"Set by the {'slit' if spec.slit_part else 'fibre core'} · image {image_px:.1f} px "
+                   f"· computed would be {auto_slit:.1f} µm")
+    elif ss.slit is None:
         st.caption(f"Computed for {spec.sampling:g} px. Type a width to override.")
     else:
         c1, c2 = st.columns([3, 2])
@@ -200,23 +300,35 @@ with angle_slot:
         c2.button("Use computed", key="angle_reset", on_click=follow_computed, args=("angle",))
 
 with grating_slot:
+    gtype = "transmissive" if spec.transmissive else "reflective"
+    choices = [None] + parts.ids("gratings", type=gtype)
+    if ss.grating_part not in choices:           # layout changed to the other grating kind
+        ss.grating_part = None
+    st.selectbox("Grating part", choices, key="grating_part",
+                 format_func=part_label("gratings", "Generic (choose grooves and blaze)"),
+                 placeholder="Generic (choose grooves and blaze)",
+                 help="A Thorlabs or Edmund grating: fixes grooves/mm, blaze and size; its measured "
+                      "efficiency (Thorlabs curves, digitised) feeds the light budget.")
     ss.G_select = G
-    st.selectbox("Grooves per mm", GROOVE_OPTIONS, key="G_select",
+    st.selectbox("Grooves per mm", sorted(set(GROOVE_OPTIONS) | {G}), key="G_select",
+                 disabled=spec.grating_used,
                  format_func=lambda g: f"{g}  ★ recommended" if g == recommended.G else str(g),
                  on_change=lambda: ss.update(G=ss.G_select),
                  help="Recommended: the lowest stock density that meets the target and fits "
                       "the sensor.")
-    if ss.G is not None and ss.G != recommended.G:
+    if ss.G is not None and ss.G != recommended.G and not spec.grating_used:
         st.button(f"Use recommended ({recommended.G})", key="G_reset",
                   on_click=follow_computed, args=("G",))
     computed_blaze = default_blaze_wavelength(spec.wl_min, spec.wl_max)
-    ss.blaze_input = ss.blaze if ss.blaze is not None else round(computed_blaze)
+    ss.blaze_input = (spec.blaze_nm if spec.grating_used else
+                      ss.blaze if ss.blaze is not None else round(computed_blaze))
     st.number_input("Blaze wavelength (nm)", *LIMITS["blaze"], step=10.0, key="blaze_input",
+                    disabled=spec.grating_used,
                     on_change=lambda: ss.update(blaze=ss.blaze_input),
                     help="Wavelength of peak grating efficiency. Computed to centre the span "
                          "in the 0.67–1.8 × blaze window; set it to the blaze of a grating "
                          "you own or plan to buy.")
-    if ss.blaze is not None:
+    if ss.blaze is not None and not spec.grating_used:
         c1, c2 = st.columns([3, 2])
         c1.caption(f"Manual · computed: {computed_blaze:.0f} nm")
         c2.button("Use computed", key="blaze_reset", on_click=follow_computed, args=("blaze",))
@@ -251,7 +363,7 @@ def fmt(x, digits=2):
 
 
 k = st.columns(5)
-k[0].metric("Resolution" + (" (exact mirrors)" if exact else ""), f"{fmt(resolution, 3)} nm",
+k[0].metric("Resolution" + (" (real optics)" if exact else ""), f"{fmt(resolution, 3)} nm",
             delta=f"{resolution - spec.resolution:+.3f} nm vs target" if design.ok else None,
             delta_color="inverse", border=True)
 k[1].metric("Sensor used", f"{fmt(design.spectrum_mm / spec.sensor_mm * 100, 0)} %",
@@ -278,8 +390,26 @@ if design.warnings:
 else:
     st.success("Design meets the target and fits the sensor.", icon="✅")
 
-trace_tab, quality_tab, detector_tab, values_tab, learn_tab, export_tab = st.tabs(
-    ["Ray trace", "Image quality", "Detector", "Design values", "How it works", "Share & export"])
+trace_tab, quality_tab, detector_tab, budget_tab, values_tab, learn_tab, export_tab = st.tabs(
+    ["Ray trace", "Image quality", "Detector", "Light budget", "Design values", "How it works",
+     "Share & export"])
+
+span_wl = np.linspace(spec.wl_min, spec.wl_max, 121)
+budget = parts.light_budget(spec, design, span_wl)
+
+
+def line_weights(lines):
+    """Relative line strength on the sensor: catalogue throughput where known, else the blaze model."""
+    if not (budget["optics"] is not None or budget["sensor"] is not None):
+        return blaze_efficiency(lines, design.blaze_nm, spec.m)
+    b = parts.light_budget(spec, design, np.asarray(lines, dtype=float))
+    w = np.ones(len(lines))
+    for key in ("optics", "sensor"):
+        if b[key] is not None:
+            w = w * b[key]
+    if b["grating"] is None:                     # generic grating: still weight by its blaze
+        w = w * blaze_efficiency(lines, design.blaze_nm, spec.m)
+    return w
 
 with trace_tab:
     show_stray = st.toggle("Show stray orders (0 and 2)", value=True)
@@ -322,7 +452,7 @@ with quality_tab:
         note = ""
         if exact:
             gap = np.nanmax(curve["aberration"]) / np.nanmax(design.aberration_nm) - 1
-            note = (f" The mirror term here comes from the whole round pupil, {gap:+.0%} against the "
+            note = (f" The aberration term here comes from the whole round pupil, {gap:+.0%} against the "
                     f"in-plane ray fan behind the headline resolution: the fan over-weights the "
                     f"pupil edge, and it misses the skew rays, which add blur along the dispersion.")
         st.caption("Δλ (FWHM) at each wavelength = slit image ⊕ grating limit ⊕ aberration blur "
@@ -361,9 +491,8 @@ with detector_tab:
     if not design.ok:
         st.error("No valid geometry for this grating — nothing to simulate.")
     elif lines:
-        # Lamp lines taken as equally bright; the grating's efficiency weights them.
-        wl_pix, signal = detector_signal(spec, design, lines,
-                                         blaze_efficiency(lines, design.blaze_nm, spec.m))
+        # Lamp lines taken as equally bright; the optics and sensor weight them.
+        wl_pix, signal = detector_signal(spec, design, lines, line_weights(lines))
         st.plotly_chart(detector_figure(wl_pix, signal, lines,
                                         (spec.wl_min, spec.wl_max)), width="stretch")
         st.caption(f"{spec.n_pixels} pixels of {spec.pixel_um:g} µm. Each line is blurred to the "
@@ -420,10 +549,74 @@ with values_tab:
         rows += [("Optics", "M1 off-axis angle", fmt(design.fold1, 1), "°"),
                  ("Optics", "M2 off-axis angle (detector tilt)", fmt(design.fold2, 1), "°")]
     if exact:
-        rows.insert(3, ("Resolution", "Mirror aberration blur",
+        rows.insert(3, ("Resolution", "Aberration blur (real optics)",
                         f"{min(design.aberration_nm):.3f} – {max(design.aberration_nm):.3f}", "nm"))
     st.dataframe([dict(zip(["Group", "Quantity", "Value", "Unit"], r)) for r in rows],
                  hide_index=True, width="stretch")
+
+    bom = []
+    roles = [("Fibre", "fibers", spec.fiber), ("Slit", "slits", spec.slit_part)]
+    if spec.lenses_used:
+        roles += [("F1, collimating lens", "lenses", spec.lens1), ("F2, focusing lens", "lenses", spec.lens2)]
+    if spec.mirrors_used:
+        roles += [("M1, collimating mirror", "mirrors", spec.mirror1), ("M2, focusing mirror", "mirrors", spec.mirror2)]
+    if spec.grating_used:
+        roles += [("Grating", "gratings", spec.grating_part)]
+    roles += [("Sensor", "sensors", spec.sensor)]
+    for role, kind, part_id in roles:
+        if part_id:
+            p = parts.part(kind, part_id)
+            bom.append({"Role": role, "Part": part_id, "Vendor": p["vendor"], "Description": p["name"],
+                        "Link": p["url"]})
+    if bom:
+        st.markdown("#### Parts")
+        st.dataframe(bom, hide_index=True, width="stretch",
+                     column_config={"Link": st.column_config.LinkColumn("Link", display_text="datasheet / shop")})
+        st.caption(f"From the vendors' Zemax files, data files, product pages and datasheets, retrieved "
+                   f"{parts.catalog()['retrieved']}; Thorlabs grating and sensor curves digitised from "
+                   f"their plots. Glass indices: Schott / Ohara Sellmeier data.")
+
+with budget_tab:
+    if not design.ok:
+        st.error("No valid geometry for this grating — nothing to budget.")
+    else:
+        b = budget
+        known = [k for k in ("collimator", "grating", "focuser", "sensor") if b[k] is not None]
+        if not known:
+            st.info("Pick catalogue parts (lenses or mirrors, grating, sensor, fibre or slit) to see "
+                    "where the light goes. Ideal parts are lossless here.")
+        else:
+            total = b["geometric"] * (b["optics"] if b["optics"] is not None else 1)
+            if b["sensor"] is not None and b["sensor_absolute"]:
+                total = total * b["sensor"]
+            q = st.columns(3)
+            q[0].metric("Optics throughput (span centre)",
+                        f"{np.interp(spec.wl_center, span_wl, b['optics']):.0%}" if b["optics"] is not None else "—",
+                        delta="lenses/mirrors × grating", delta_color="off", border=True)
+            q[1].metric("Geometric factor", f"{b['geometric']:.0%}", delta="fibre, slit, apertures, pixels",
+                        delta_color="off", border=True)
+            q[2].metric("Detected per photon in" if b["sensor_absolute"] else "Reaches the pixels",
+                        f"{np.interp(spec.wl_center, span_wl, total):.1%}",
+                        delta=f"at {spec.wl_center:g} nm" + ("" if b["sensor_absolute"] or b["sensor"] is None
+                                                             else " (sensor response is relative)"),
+                        delta_color="off", border=True)
+            st.plotly_chart(budget_figure(span_wl, b, total), width="stretch")
+            if b["geometry"]:
+                st.dataframe([{"Factor": k, "Fraction": f"{v:.1%}"} for k, v in b["geometry"].items()],
+                             hide_index=True)
+            notes = []
+            if spec.grating_used:
+                g = parts.part("gratings", spec.grating_part)
+                notes.append("grating efficiency " + ("digitised from the Thorlabs plot (Littrow, average "
+                             "polarisation), shifted for the included angle" if g["efficiency"] else
+                             "modelled, scaled to the published peak"))
+            if b["sensor"] is not None:
+                notes.append("sensor " + ("quantum efficiency from the datasheet A/W curve" if b["sensor_absolute"]
+                             else "relative response (no absolute QE published)"))
+            notes.append("ideal parts and anything not listed count as lossless; lens glass absorption and "
+                         "cemented interfaces are neglected")
+            text = "; ".join(notes)
+            st.caption(text[0].upper() + text[1:] + ".")
 
 with learn_tab:
     c1, c2 = st.columns(2)
