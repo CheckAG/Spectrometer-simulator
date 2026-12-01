@@ -73,6 +73,13 @@ def _glyph(c, back, transmissive):
     """
     h = c.aperture / 2
     t = np.linspace(-h, h, 41)
+    if getattr(c, "surfaces", None):               # catalogue lens: its real surface profiles
+        def sag(xv, R, y):
+            return xv + (0 if R is None else R - np.sign(R) * np.sqrt(R ** 2 - y ** 2))
+        (x1, R1, s1, _), (xn, Rn, sn, _) = c.surfaces[0], c.surfaces[-1]
+        y1, yn = np.linspace(-s1, s1, 41), np.linspace(sn, -sn, 41)
+        x, y = np.r_[sag(x1, R1, y1), sag(xn, Rn, yn)], np.r_[y1, yn]
+        return np.r_[x, x[:1]], np.r_[y, y[:1]]
     if c.type == "lens":                           # biconvex
         w = 0.06 * c.aperture * (1 - (t / h) ** 2) + 0.4
         return np.r_[w, -w[::-1], w[:1]], np.r_[t, t[::-1], t[:1]]
@@ -235,7 +242,7 @@ def resolution_figure(curve, target, height=320):
     parts = [("total", "resolution", "#4C8DFF", 2.5, "solid"),
              ("slit", "slit image", "#d0a030", 1.2, "dash"),
              ("grating", "grating limit", "#C04BD6", 1.2, "dash"),
-             ("aberration", "mirror aberrations", "#2E9E5B", 1.2, "dash")]
+             ("aberration", "aberrations", "#2E9E5B", 1.2, "dash")]
     for key, name, color, width, dash in parts:
         if key == "aberration" and not np.any(curve[key]):
             continue
@@ -348,4 +355,29 @@ def spot_figure(spots, pixel_um, resolution_nm, cols=4, panel=230):
         fig.update_yaxes(**axis, row=r, col=c, scaleanchor=f"x{k + 1 if k else ''}", scaleratio=1)
     fig.update_layout(height=rows * (panel + 60), margin=dict(l=10, r=10, t=30, b=40))
     fig.update_annotations(font_size=12, selector=dict(text=None))
+    return fig
+
+
+def budget_figure(wl, budget, total, height=360):
+    """Light budget across the span: each catalogue part's share and the product."""
+    fig = go.Figure()
+    parts_style = [("collimator", "collimator", "#4C8DFF", "dot"), ("grating", "grating efficiency", "#C04BD6", "dash"),
+                   ("focuser", "focusing optic", "#2E9E5B", "dot"), ("optics", "optics together", "#d0a030", "solid")]
+    for key, name, color, dash in parts_style:
+        if budget[key] is not None:
+            fig.add_trace(go.Scatter(x=wl, y=budget[key], mode="lines", name=name,
+                                     line=dict(color=color, width=2.5 if key == "optics" else 1.4, dash=dash),
+                                     hovertemplate=f"{name} · %{{x:.0f}} nm · %{{y:.1%}}<extra></extra>"))
+    if budget["sensor"] is not None:
+        name = "sensor QE" if budget["sensor_absolute"] else "sensor response (relative)"
+        fig.add_trace(go.Scatter(x=wl, y=budget["sensor"], mode="lines", name=name,
+                                 line=dict(color="#00A3B4", width=1.4, dash="dashdot"),
+                                 hovertemplate=f"{name} · %{{x:.0f}} nm · %{{y:.1%}}<extra></extra>"))
+    fig.add_trace(go.Scatter(x=wl, y=np.broadcast_to(total, np.shape(wl)), mode="lines", name="end to end",
+                             line=dict(color="#e8e8e8", width=3),
+                             hovertemplate="end to end · %{x:.0f} nm · %{y:.2%}<extra></extra>"))
+    fig.update_xaxes(title="wavelength (nm)")
+    fig.update_yaxes(title="fraction", range=[0, 1.05], tickformat=".0%")
+    fig.update_layout(height=height, margin=dict(l=10, r=10, t=10, b=10),     # legend below: curves sit near 100 %
+                      legend=dict(orientation="h", yanchor="top", y=-0.18, x=0))
     return fig
