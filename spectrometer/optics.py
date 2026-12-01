@@ -130,6 +130,13 @@ class Spec:
     n_glass: float = 1.5          # transmissive grating substrate index
     blaze_nm: float | None = None  # None → default_blaze_wavelength
     exact_mirrors: bool = False   # Czerny–Turner: add traced mirror aberrations to the resolution
+    lenses: bool = False          # reflective grating with lenses instead of mirrors (no folds)
+    slit_um: float | None = None  # slit width; None → sized so its image spans `sampling` pixels
+
+    @property
+    def czerny_turner(self):
+        """Reflective grating with concave mirrors (folded, off-axis)."""
+        return not self.transmissive and not self.lenses
 
     @property
     def wl_center(self):
@@ -239,7 +246,7 @@ def analyze(spec: Spec, G: int, fixes: bool = True) -> Design:
     blaze_nm = spec.blaze_nm or default_blaze_wavelength(spec.wl_min, spec.wl_max)
     theta_b = blaze_angle(blaze_nm, G, spec.included_deg, m, spec.transmissive, spec.n_glass)
 
-    if spec.transmissive:
+    if not spec.czerny_turner:                     # lenses sit on axis: nothing folds
         fold1 = fold2 = 0.0
     else:
         fold1 = fold_angle((spec.grating_mm + spec.beam_mm) / 2, f1)
@@ -258,9 +265,15 @@ def analyze(spec: Spec, G: int, fixes: bool = True) -> Design:
     rld = 1.0 / (f2_eff * D)
 
     # Slit imaged with magnification (f2/f1)·(cos α / cos β) (anamorphic term).
-    image_mm = spec.sampling * spec.pixel_um * UM_TO_MM
+    pitch = spec.pixel_um * UM_TO_MM
     mag = (f2_eff / f1) * np.cos(np.radians(alpha)) / np.cos(np.radians(beta_c))
-    slit_um = image_mm / mag / UM_TO_MM
+    auto_slit_um = spec.sampling * pitch / mag / UM_TO_MM
+    slit_um = spec.slit_um or auto_slit_um
+    image_mm = slit_um * UM_TO_MM * mag
+    # A slit image narrower than 2 pixels can't be sampled (Nyquist): the pixels
+    # then set the resolution. Only for a user-set slit; the sized one keeps `sampling`.
+    # ponytail: hard 2-pixel floor; a slit ⊗ pixel convolution would blend the two.
+    limit_mm = max(image_mm, 2 * pitch) if spec.slit_um else image_mm
 
     footprint = spec.beam_mm / np.cos(np.radians(alpha))
     if footprint > spec.grating_mm:
@@ -268,7 +281,7 @@ def analyze(spec: Spec, G: int, fixes: bool = True) -> Design:
                               f"size ({spec.grating_mm} mm); light is clipped.", "included_deg"))
         footprint = spec.grating_mm
 
-    res_image = rld * image_mm
+    res_image = rld * limit_mm
     res_grating = spec.wl_center / (m * G * footprint)
     resolution = float(np.hypot(res_image, res_grating))
 
@@ -288,7 +301,7 @@ def analyze(spec: Spec, G: int, fixes: bool = True) -> Design:
         spectrum_mm=spectrum_mm, fold1=fold1, fold2=fold2,
         resolution_image=float(res_image), resolution_grating=float(res_grating))
     aberration = {}
-    if spec.exact_mirrors and not spec.transmissive and np.isfinite(resolution):
+    if spec.exact_mirrors and spec.czerny_turner and np.isfinite(resolution):
         from .layout import aberration_blur        # layout imports this module
         wl, blur = aberration_blur(spec, Design(**common, resolution=resolution))
         # No traced light at the sensor (NaN) → the design is not usable.
@@ -354,11 +367,24 @@ def analyze(spec: Spec, G: int, fixes: bool = True) -> Design:
         warnings.append(Issue(
             f"Spectrum is {spectrum_mm:.1f} mm long but the sensor is only {spec.sensor_mm:.1f} mm; "
             f"the ends of the span fall off. To fit: {hint}.", "f2", remedies))
+    if spec.slit_um and image_mm < 2 * pitch and np.isfinite(resolution):
+        warnings.append(Issue(
+            f"The {slit_um:g} µm slit images to {image_mm / pitch:.1f} pixels; below 2 pixels "
+            f"the detector, not the slit, sets the resolution, so a wider slit gives more light "
+            f"at no cost.", "slit_um",
+            {f"Slit {np.ceil(2 * auto_slit_um / spec.sampling):g} µm (2 px)":
+             {"slit_um": float(np.ceil(2 * auto_slit_um / spec.sampling))}}))
     if resolution > spec.resolution and not aberration.get("resolution_aberration"):
         relaxed = float(np.ceil(resolution * 100) / 100)
+        remedies = {f"Target {relaxed:g} nm": {"resolution": relaxed}}
+        # A user-set slit that is too wide: the widest slit that still meets the target.
+        room = spec.resolution ** 2 - res_grating ** 2
+        if spec.slit_um and room > 0 and np.sqrt(room) / rld >= 2 * pitch:
+            narrow = float(np.floor(np.sqrt(room) / rld / mag / UM_TO_MM))
+            if narrow > 0:
+                remedies[f"Slit {narrow:g} µm"] = {"slit_um": narrow}
         warnings.append(Issue(f"Achieved resolution {resolution:.3g} nm is worse than the "
-                              f"{spec.resolution:g} nm target.", "resolution",
-                              {f"Target {relaxed:g} nm": {"resolution": relaxed}}))
+                              f"{spec.resolution:g} nm target.", "resolution", remedies))
     if not spec.transmissive and np.isfinite(alpha):
         # Mirrors sit f1 and f2 from the grating, (α − β) apart as seen from it.
         gap = np.sqrt(f1**2 + f2**2 - 2 * f1 * f2 * np.cos(np.radians(spec.included_deg)))
@@ -366,7 +392,8 @@ def analyze(spec: Spec, G: int, fixes: bool = True) -> Design:
                  + f2 * abs(np.radians(beta_max - beta_min))) / np.cos(t2)
         mirrors_clear = bool(gap >= (spec.beam_mm + m2_mm) / 2)
         if not mirrors_clear:
-            warnings.append(Issue(f"M1 and M2 would overlap ({gap:.0f} mm apart, need "
+            pair = "M1 and M2" if spec.czerny_turner else "F1 and F2"
+            warnings.append(Issue(f"{pair} would overlap ({gap:.0f} mm apart, need "
                                   f"≈{(spec.beam_mm + m2_mm) / 2:.0f} mm). Increase the included "
                                   f"angle or the focal lengths.", "included_deg",
                                   {"Use computed angle": {"included_deg": None}}))
@@ -455,6 +482,41 @@ def detector_signal(spec: Spec, design: Design, lines_nm, weights=None):
     order = np.argsort(x_grid)
     wl_pix = np.interp(x_pix, x_grid[order], grid[order], left=np.nan, right=np.nan)
     return wl_pix, signal
+
+
+def resolution_across(spec: Spec, design: Design, wl_nm, aberration_nm=None):
+    """
+    Resolution (nm FWHM) at each wavelength and its parts, as a dict of arrays:
+    slit — slit image: the bandpass w·cos α / (m·G·f1) is the same at every
+    wavelength (image width and dispersion both scale with 1/cos β); with a
+    user-set slit it is floored at 2 pixels, and pixels in nm vary along the span.
+    grating — λ / (m·N) grows with λ. aberration — `aberration_nm` at wl_nm if
+    given (e.g. from layout.spot_analysis), else the design's traced mirror blur.
+    total — the three in quadrature. Also rld (nm/mm) along the tilted sensor.
+    """
+    wl = np.asarray(wl_nm, dtype=float)
+    beta = diffraction_angle(wl, design.G, design.alpha, spec.m)
+    t2 = np.radians(design.fold2)
+    with np.errstate(invalid="ignore", divide="ignore"):
+        dx_dl = (spec.f2 / np.cos(np.radians(beta - design.beta_center) - t2) ** 2
+                 * angular_dispersion(design.G, beta, spec.m))
+        rld = 1 / dx_dl
+    pitch = spec.pixel_um * UM_TO_MM
+    # Constant bandpass, from the sized/limited image at the centre wavelength.
+    slit = np.full_like(wl, design.resolution_image)
+    if spec.slit_um:
+        mag = ((spec.f2 / np.cos(t2) ** 2) / spec.f1 * np.cos(np.radians(design.alpha))
+               / np.cos(np.radians(design.beta_center)))
+        bandpass = design.rld * design.slit_um * UM_TO_MM * mag
+        slit = np.maximum(bandpass, 2 * pitch * rld)
+    grating = design.resolution_grating * wl / spec.wl_center
+    if aberration_nm is not None:
+        aberration = np.asarray(aberration_nm, dtype=float)
+    else:
+        aberration = (np.interp(wl, design.aberration_wl, design.aberration_nm)
+                      if design.aberration_wl else np.zeros_like(wl))
+    total = np.sqrt(slit ** 2 + grating ** 2 + aberration ** 2)
+    return dict(wl=wl, slit=slit, grating=grating, aberration=aberration, total=total, rld=rld)
 
 
 def line_dip(wl_pix, signal, a_nm, b_nm):

@@ -225,3 +225,127 @@ def efficiency_figure(wl_min, wl_max, blaze_nm, m=1, height=300):
     fig.update_layout(height=height, margin=dict(l=10, r=10, t=30, b=10),
                       legend=dict(orientation="h", yanchor="bottom", y=1.0, x=0))
     return fig
+
+
+def resolution_figure(curve, target, height=320):
+    """Resolution across the span and its parts (from optics.resolution_across)."""
+    fig = go.Figure()
+    fig.add_hline(y=target, line=dict(color="#9a9a9a", width=1, dash="dot"),
+                  annotation_text=f"target {target:g} nm", annotation_position="top left")
+    parts = [("total", "resolution", "#4C8DFF", 2.5, "solid"),
+             ("slit", "slit image", "#d0a030", 1.2, "dash"),
+             ("grating", "grating limit", "#C04BD6", 1.2, "dash"),
+             ("aberration", "mirror aberrations", "#2E9E5B", 1.2, "dash")]
+    for key, name, color, width, dash in parts:
+        if key == "aberration" and not np.any(curve[key]):
+            continue
+        fig.add_trace(go.Scatter(x=curve["wl"], y=curve[key], mode="lines", name=name,
+                                 line=dict(color=color, width=width, dash=dash),
+                                 hovertemplate=f"{name} · %{{x:.0f}} nm · %{{y:.3f}} nm<extra></extra>"))
+    fig.update_xaxes(title="wavelength (nm)")
+    fig.update_yaxes(title="FWHM (nm)", rangemode="tozero")
+    fig.update_layout(height=height, margin=dict(l=10, r=10, t=30, b=10),
+                      legend=dict(orientation="h", yanchor="bottom", y=1.0, x=0))
+    return fig
+
+
+def regime(spot, pixel_um):
+    """Short label for what limits a spot (the chips of a lens-design report)."""
+    if not spot["n"]:
+        return "off the sensor"
+    if spot["geo"] <= spot["airy"]:
+        return "diffraction-limited"
+    if spot["defocus_blur_um"] < pixel_um:
+        return "near best focus"
+    return "part-defocused" if spot["defocus_blur_um"] < 3 * pixel_um else "defocused"
+
+
+def sensor_strip_figure(spots, sensor_mm, n_pixels, height=150):
+    """Where each wavelength lands: the sensor coloured by the traced wavelength at each position."""
+    wl = np.array([s["wl"] for s in spots])
+    x = np.array([s["centroid_mm"] for s in spots])
+    good = np.isfinite(x)
+    order = np.argsort(x[good])
+    xs = np.linspace(-sensor_mm / 2, sensor_mm / 2, 240)
+    wl_x = np.interp(xs, x[good][order], wl[good][order], left=np.nan, right=np.nan)
+    colors = [wavelength_rgb(w) if np.isfinite(w) else "#3a3a3a" for w in wl_x]
+    fig = go.Figure(go.Bar(x=xs, y=np.ones_like(xs), width=sensor_mm / 240 * 1.3, marker=dict(color=colors, line=dict(color=colors, width=1)),
+                           customdata=wl_x, showlegend=False,
+                           hovertemplate="%{x:.2f} mm · %{customdata:.1f} nm<extra></extra>"))
+    for s in spots:
+        if np.isfinite(s["centroid_mm"]):
+            fig.add_annotation(x=s["centroid_mm"], y=1, text=f"{s['wl']:.0f}", showarrow=True, ax=0, ay=-18,
+                               arrowhead=0, font=dict(size=11))
+    fig.update_xaxes(title=f"detector position (mm) — {sensor_mm:.3f} mm / {n_pixels} px",
+                     range=[-sensor_mm / 2 * 1.02, sensor_mm / 2 * 1.02], zeroline=False)
+    fig.update_yaxes(visible=False, range=[0, 1.6])
+    fig.update_layout(height=height, margin=dict(l=10, r=10, t=10, b=10), bargap=0)
+    return fig
+
+
+def rms_figure(spots, pixel_um, height=320):
+    """RMS spot size along the dispersion (sets the resolution) and along the slit, per wavelength."""
+    wl = [s["wl"] for s in spots]
+    fig = go.Figure()
+    fig.add_hline(y=pixel_um, line=dict(color="#9a9a9a", width=1, dash="dot"),
+                  annotation_text=f"{pixel_um:g} µm pixel", annotation_position="top left")
+    fig.add_trace(go.Scatter(
+        x=wl, y=[s["rms_x"] for s in spots], mode="lines+markers", name="RMSx — dispersion axis",
+        line=dict(color="#4C8DFF", width=2), marker=dict(size=9, color=[wavelength_rgb(w) for w in wl],
+                                                         line=dict(color="#4C8DFF", width=1.5)),
+        customdata=[[s["n"], s["n_rays"], s["aberration_nm"]] for s in spots],
+        hovertemplate="%{x:.0f} nm · RMSx %{y:.1f} µm · %{customdata[2]:.2f} nm blur · "
+                      "rays %{customdata[0]}/%{customdata[1]}<extra></extra>"))
+    fig.add_trace(go.Scatter(x=wl, y=[s["rms_y"] for s in spots], mode="lines", name="RMSy — along the slit",
+                             line=dict(color="#9a9a9a", width=1.2, dash="dash"), visible="legendonly",
+                             hovertemplate="%{x:.0f} nm · RMSy %{y:.1f} µm<extra></extra>"))
+    fig.update_xaxes(title="wavelength (nm)")
+    fig.update_yaxes(title="RMS spot size (µm)", rangemode="tozero")
+    fig.update_layout(height=height, margin=dict(l=10, r=10, t=30, b=10),
+                      legend=dict(orientation="h", yanchor="bottom", y=1.0, x=0))
+    return fig
+
+
+def spot_figure(spots, pixel_um, resolution_nm, cols=4, panel=230):
+    """
+    Spot-diagram matrix on one common scale: hits relative to the centroid,
+    dashed ring = RMS radius, filled dot = Airy disk, square = one pixel.
+    `resolution_nm` — Δλ (FWHM) at each spot's wavelength.
+    """
+    from plotly.subplots import make_subplots
+    rows = int(np.ceil(len(spots) / cols))
+    fig = make_subplots(rows=rows, cols=cols, horizontal_spacing=0.03, vertical_spacing=0.16,
+                        subplot_titles=[f"<b>{s['wl']:.0f} nm</b> · {regime(s, pixel_um)}" for s in spots])
+    reach = max([s["geo"] for s in spots if np.isfinite(s["geo"])] + [pixel_um, 2 * max(s["airy"] for s in spots)])
+    reach *= 1.1
+    circle = np.linspace(0, 2 * np.pi, 73)
+    for k, (s, res) in enumerate(zip(spots, resolution_nm)):
+        r, c = k // cols + 1, k % cols + 1
+        color = wavelength_rgb(s["wl"])
+        fig.add_trace(go.Scatter(x=pixel_um / 2 * np.array([-1, 1, 1, -1, -1]),
+                                 y=pixel_um / 2 * np.array([-1, -1, 1, 1, -1]), mode="lines",
+                                 line=dict(color="#9a9a9a", width=1), hoverinfo="skip", showlegend=False),
+                      row=r, col=c)
+        fig.add_trace(go.Scatter(x=s["airy"] * np.cos(circle), y=s["airy"] * np.sin(circle), mode="lines",
+                                 fill="toself", fillcolor="rgba(255,255,255,0.35)", line=dict(width=0),
+                                 hoverinfo="skip", showlegend=False), row=r, col=c)
+        if np.isfinite(s["rms_r"]):
+            fig.add_trace(go.Scatter(x=s["rms_r"] * np.cos(circle), y=s["rms_r"] * np.sin(circle), mode="lines",
+                                     line=dict(color="#9a9a9a", width=1, dash="dash"), hoverinfo="skip",
+                                     showlegend=False), row=r, col=c)
+        fig.add_trace(go.Scatter(
+            x=s["dx_um"], y=s["dz_um"], mode="markers", showlegend=False,
+            marker=dict(size=4, color=color, line=dict(width=0)),
+            hovertemplate=f"{s['wl']:.0f} nm<br>x %{{x:.1f}} µm · z %{{y:.1f}} µm<extra></extra>"), row=r, col=c)
+        fig.add_annotation(
+            text=(f"RMSx {s['rms_x']:.1f} µm · GEO {s['geo']:.0f} µm<br>"
+                  f"rays {s['n']}/{s['n_rays']} · Δλ {res:.2f} nm" if s["n"] else
+                  f"no rays reach the sensor<br>rays 0/{s['n_rays']}"),
+            xref=f"x{k + 1 if k else ''} domain", yref=f"y{k + 1 if k else ''} domain",
+            x=0.5, y=-0.02, yanchor="top", showarrow=False, font=dict(size=11))
+        axis = dict(range=[-reach, reach], showticklabels=False, zeroline=False, showgrid=False)
+        fig.update_xaxes(**axis, row=r, col=c)
+        fig.update_yaxes(**axis, row=r, col=c, scaleanchor=f"x{k + 1 if k else ''}", scaleratio=1)
+    fig.update_layout(height=rows * (panel + 60), margin=dict(l=10, r=10, t=30, b=40))
+    fig.update_annotations(font_size=12, selector=dict(text=None))
+    return fig
