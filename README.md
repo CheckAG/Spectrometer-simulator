@@ -46,6 +46,11 @@ links, so a design opened in one can be carried over to the other.
 - **Interactive ray trace** with stray orders 0 and 2, **exact spherical mirrors**
   (aberrations feed the resolution and the fixes), a **detector view** and the blaze
   efficiency curve.
+- **Real catalogue parts**: Thorlabs and Edmund Optics lenses traced from their Zemax
+  prescriptions, Thorlabs concave mirrors, Thorlabs and Edmund gratings with measured
+  efficiency, mounted slits, fibres, and the TCD1304 / S15796 sensors. A light budget
+  follows the light from fibre to pixel, and the parts list links each part.
+- **Image quality**: spot diagrams (3-D trace), RMS spot size and resolution across the span.
 - **Share & export**: every input lives in the URL; the design downloads as JSON.
 
 ![Czerny–Turner ray trace in the classic app](img/czerny_turner.png)
@@ -70,6 +75,8 @@ tested against reference outputs generated from it.
 | `app.py` | Classic Streamlit app |
 | `web/` | Interactive bench: Vite + React + TypeScript; physics port in `web/src/physics/` |
 | `web/scripts/make_fixtures.py` | Writes reference outputs from the Python core for the TypeScript tests |
+| `spectrometer/data/parts.json` | Parts catalogue: prescriptions, curves, sources and retrieval date |
+| `scripts/digitize_curves.py` | Digitises vendor efficiency plots published only as images (with check overlays) |
 | `notebooks/walkthrough.ipynb` | The design calculations step by step |
 | `tests/` | `pytest` suite |
 

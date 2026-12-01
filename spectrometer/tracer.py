@@ -181,11 +181,12 @@ def SphericalMirror(f, aperture, pos, theta, name=""):
 
 
 class Sensor(OpticalObject):
-    """Sensor plane: terminates all rays."""
+    """Sensor plane: terminates all rays. `height` (mm, optional) clips the 3-D trace along z."""
     type = "sensor"
 
-    def __init__(self, aperture, pos, theta, name="Sensor"):
+    def __init__(self, aperture, pos, theta, name="Sensor", height=None):
         super().__init__(aperture, pos, theta, name)
+        self.height = height
 
     def _get_angle(self, rays, lmb, dest):
         return np.full(rays.shape[1], np.nan)
@@ -210,6 +211,62 @@ class Grating(OpticalObject):
         return angle_wrap(np.pi - beta - self.theta)
 
 
+class RealLens(OpticalObject):
+    """
+    A catalogue lens traced surface by surface: real spherical surfaces, Snell's
+    law, glass index per wavelength. Works in the 2-D tracer and in propagate_3d.
+    `surfaces`: in travel order, [(vertex x in the local frame, R or None, semi-
+    diameter, index after it as a function of wavelength in µm)]. Light travels
+    toward local +x. `aperture` is the stop used to aim ray fans (the beam), the
+    surfaces clip at their own semi-diameters.
+    """
+    type = "lens"
+
+    def __init__(self, surfaces, f, aperture, pos, theta, name=""):
+        self.surfaces, self.f = surfaces, f
+        super().__init__(aperture, pos, theta, name)
+
+    def trace_local(self, q, u, lmb):
+        """q, u: (k, N) local points and unit directions, k = 2 or 3. Returns exit (point, direction)."""
+        q, u = q.copy(), u.copy()
+        wl_um = np.asarray(lmb, dtype=float) * 1e6 * np.ones(q.shape[1])
+        n1 = np.ones(q.shape[1])
+        with np.errstate(invalid="ignore", divide="ignore"):
+            for xv, R, semi, n_after in self.surfaces:
+                normal = np.zeros_like(q)
+                if R is None:
+                    t = (xv - q[0]) / u[0]
+                    q = q + t * u
+                    normal[0] = -1.0
+                else:
+                    c = np.zeros((q.shape[0], 1))
+                    c[0] = xv + R
+                    oc = q - c
+                    b = (oc * u).sum(0)
+                    t = -b - np.sign(R) * np.sqrt(b ** 2 - ((oc ** 2).sum(0) - R ** 2))
+                    q = q + t * u
+                    normal = (q - c) / R                  # faces the incoming light
+                lost = ~(t > -1e-9) | ((q[1:] ** 2).sum(0) > semi ** 2 + 1e-9)
+                n2 = n_after(wl_um)
+                eta = n1 / n2
+                cos_i = -(normal * u).sum(0)
+                k = 1 - eta ** 2 * (1 - cos_i ** 2)
+                u = eta * u + (eta * cos_i - np.sqrt(k)) * normal   # k < 0: total internal reflection → NaN
+                u = np.where(lost, np.nan, u)
+                q = np.where(lost, np.nan, q)
+                n1 = n2
+        return q, u
+
+    def propagate(self, rays, lmb=None):
+        rays = np.asarray(rays, dtype=float)
+        r = rays.reshape(3, -1)
+        p = self.H @ np.vstack([r[0], r[1], np.ones(r.shape[1])])
+        a = r[2] + self.theta
+        q, u = self.trace_local(p[:2], np.vstack([np.cos(a), np.sin(a)]), lmb)
+        x, y = self.to_global(q[0], q[1])
+        return np.vstack([x, y, np.arctan2(u[1], u[0]) - self.theta]).reshape(rays.shape)
+
+
 def propagate_3d(components, p, d, lmb):
     """
     3-D trace through the same planar layout, for spot diagrams. Every element
@@ -229,40 +286,53 @@ def propagate_3d(components, p, d, lmb):
         q, u = p - pos, d.copy()                             # rotate into the local frame
         q[0], q[1] = cs * q[0] - sn * q[1], sn * q[0] + cs * q[1]
         u[0], u[1] = cs * d[0] - sn * d[1], sn * d[0] + cs * d[1]
-        with np.errstate(divide="ignore", invalid="ignore"):
-            if isinstance(c, ExactSphericalMirror):
-                oc = q - np.array([[-c.R], [0.0], [0.0]])
-                b = (oc * u).sum(0)
-                disc = b ** 2 - ((oc ** 2).sum(0) - c.R ** 2)
-                roots = np.stack([-b - np.sqrt(disc), -b + np.sqrt(disc)])
-                on_cap = (q[0] + roots * u[0] > -c.R) & (roots > 1e-9)
-                t = np.where(on_cap, roots, np.inf).min(axis=0)
-                t = np.where(np.isfinite(t), t, np.nan)
-            else:
-                t = -q[0] / u[0]
-                t = np.where(t > 1e-9, t, np.nan)
-            hit = q + t * u
-            r2 = hit[1] ** 2 + hit[2] ** 2
-            if isinstance(c, Sensor):
-                return np.where(np.abs(hit[1]) <= c.aperture / 2, hit, np.nan)
-            if isinstance(c, Grating):
-                inside = (np.abs(hit[1]) <= c.aperture / 2) & (np.abs(hit[2]) <= c.aperture / 2)
-                uy = u[1] - c.m * lmb / (1e-3 / c.ngroves)
-                ux = np.sqrt(1 - uy ** 2 - u[2] ** 2) * np.sign(u[0]) * (1 if c.transmissive else -1)
-                out = np.vstack([ux, uy, u[2]])
-            elif isinstance(c, ExactSphericalMirror):
-                inside = r2 <= (c.aperture / 2) ** 2 + 1e-9
-                n = (hit - np.array([[-c.R], [0.0], [0.0]])) / c.R
-                out = u - 2 * (u * n).sum(0) * n
-            else:                                            # ideal FocalElement: through the
-                inside = r2 <= (c.aperture / 2) ** 2 + 1e-9  # focal-plane point, as in 2-D
-                sign = -1.0 if c.reflective else 1.0
-                focus = np.vstack([np.full_like(u[0], sign * c.f), c.f * u[1] / u[0], c.f * u[2] / u[0]])
-                out = focus - hit
-                out /= np.sqrt((out ** 2).sum(0))
-        out = np.where(inside, out, np.nan)
+        if isinstance(c, RealLens):
+            hit, out = c.trace_local(q, u, lmb)
+        else:
+            hit, out = _element_3d(c, q, u, lmb)
+            if out is None:                                   # sensor: the end
+                return hit
         p, d = hit.copy(), out.copy()                        # back to the global frame
         p[0], p[1] = cs * hit[0] + sn * hit[1], -sn * hit[0] + cs * hit[1]
         d[0], d[1] = cs * out[0] + sn * out[1], -sn * out[0] + cs * out[1]
         p += pos
     return p
+
+
+def _element_3d(c, q, u, lmb):
+    """One planar or mirror element in its local frame: (hit, new direction), direction None at the sensor."""
+    with np.errstate(divide="ignore", invalid="ignore"):
+        if isinstance(c, ExactSphericalMirror):
+            oc = q - np.array([[-c.R], [0.0], [0.0]])
+            b = (oc * u).sum(0)
+            disc = b ** 2 - ((oc ** 2).sum(0) - c.R ** 2)
+            roots = np.stack([-b - np.sqrt(disc), -b + np.sqrt(disc)])
+            on_cap = (q[0] + roots * u[0] > -c.R) & (roots > 1e-9)
+            t = np.where(on_cap, roots, np.inf).min(axis=0)
+            t = np.where(np.isfinite(t), t, np.nan)
+        else:
+            t = -q[0] / u[0]
+            t = np.where(t > 1e-9, t, np.nan)
+        hit = q + t * u
+        r2 = hit[1] ** 2 + hit[2] ** 2
+        if isinstance(c, Sensor):
+            inside = np.abs(hit[1]) <= c.aperture / 2
+            if c.height:
+                inside &= np.abs(hit[2]) <= c.height / 2
+            return np.where(inside, hit, np.nan), None
+        if isinstance(c, Grating):
+            inside = (np.abs(hit[1]) <= c.aperture / 2) & (np.abs(hit[2]) <= c.aperture / 2)
+            uy = u[1] - c.m * lmb / (1e-3 / c.ngroves)
+            ux = np.sqrt(1 - uy ** 2 - u[2] ** 2) * np.sign(u[0]) * (1 if c.transmissive else -1)
+            out = np.vstack([ux, uy, u[2]])
+        elif isinstance(c, ExactSphericalMirror):
+            inside = r2 <= (c.aperture / 2) ** 2 + 1e-9
+            n = (hit - np.array([[-c.R], [0.0], [0.0]])) / c.R
+            out = u - 2 * (u * n).sum(0) * n
+        else:                                            # ideal FocalElement: through the
+            inside = r2 <= (c.aperture / 2) ** 2 + 1e-9  # focal-plane point, as in 2-D
+            sign = -1.0 if c.reflective else 1.0
+            focus = np.vstack([np.full_like(u[0], sign * c.f), c.f * u[1] / u[0], c.f * u[2] / u[0]])
+            out = focus - hit
+            out /= np.sqrt((out ** 2).sum(0))
+    return hit, np.where(inside, out, np.nan)

@@ -132,6 +132,98 @@ class Spec:
     exact_mirrors: bool = False   # Czerny–Turner: add traced mirror aberrations to the resolution
     lenses: bool = False          # reflective grating with lenses instead of mirrors (no folds)
     slit_um: float | None = None  # slit width; None → sized so its image spans `sampling` pixels
+    lens1: str | None = None      # catalogue collimating lens (parts.py); None → ideal lens of focal length f1
+    lens2: str | None = None      # catalogue focusing lens; None → ideal f2
+    pixel_height_um: float | None = None  # sensor pixel height (clips the 3-D spot along the slit)
+    # Further catalogue parts (parts.py); each fixes the inputs it stands for.
+    mirror1: str | None = None    # Czerny–Turner collimating mirror → f1
+    mirror2: str | None = None    # focusing mirror → f2
+    grating_part: str | None = None  # → blaze, grating size (and G, passed to analyze by the caller)
+    sensor: str | None = None     # → pixel pitch, count, height
+    slit_part: str | None = None  # → slit width (height for the light budget)
+    fiber: str | None = None      # → slit (its core, unless a slit is set) and beam size (its NA)
+    trace: bool = True            # False: skip ray tracing (analytic searches)
+
+    def __post_init__(self):
+        if not any((self.lens1, self.lens2, self.mirror1, self.mirror2, self.grating_part,
+                    self.sensor, self.slit_part, self.fiber)):
+            return
+        from . import parts
+        # A catalogue lens or mirror fixes its focal length (lens: paraxial EFL at the span centre).
+        if self.lenses_used:
+            if self.lens1:
+                self.f1 = float(parts.efl(self.lens1, self.wl_center))
+            if self.lens2:
+                self.f2 = float(parts.efl(self.lens2, self.wl_center))
+        if self.mirrors_used:
+            if self.mirror1:
+                self.f1 = parts.part("mirrors", self.mirror1)["f"]
+            if self.mirror2:
+                self.f2 = parts.part("mirrors", self.mirror2)["f"]
+        if self.sensor:
+            sensor = parts.part("sensors", self.sensor)
+            self.pixel_um, self.n_pixels = sensor["pixel_um"], sensor["n_pixels"]
+            self.pixel_height_um = sensor["pixel_height_um"]
+        if self.slit_part:
+            self.slit_um = parts.part("slits", self.slit_part)["width_um"]
+        if self.fiber:
+            fiber = parts.part("fibers", self.fiber)
+            if self.slit_um is None:
+                self.slit_um = fiber["core_um"]            # the fibre end is the entrance slit
+            ca = self.collimator_aperture
+            self.beam_mm = min(self.fiber_cone_mm, ca) if ca else self.fiber_cone_mm
+        if self.grating_used:
+            grating = parts.part("gratings", self.grating_part)
+            self.blaze_nm = float(grating["blaze_nm"])
+            self.grating_mm = float(grating["size_mm"][0])
+
+    @property
+    def mirrors_used(self):
+        return self.czerny_turner and bool(self.mirror1 or self.mirror2)
+
+    @property
+    def grating_used(self):
+        """A catalogue grating of the kind this layout needs."""
+        if not self.grating_part:
+            return False
+        from .parts import part
+        return (part("gratings", self.grating_part)["type"] == "transmissive") == self.transmissive
+
+    @property
+    def fiber_cone_mm(self):
+        """Beam diameter a fibre's NA fills at the collimator."""
+        from .parts import part
+        return float(2 * self.f1 * np.tan(np.arcsin(part("fibers", self.fiber)["na"])))
+
+    @property
+    def collimator_aperture(self):
+        """Clear aperture (mm) of a catalogue collimator, None for an ideal one."""
+        from . import parts
+        if self.lenses_used and self.lens1:
+            return 2 * min(s["semi"] for s in parts.lens(self.lens1)["surfaces"])
+        if self.mirrors_used and self.mirror1:
+            return 0.9 * parts.part("mirrors", self.mirror1)["diameter"]     # clear aperture > 90 %
+        return None
+
+    @property
+    def focuser_aperture(self):
+        """Clear aperture (mm) of a catalogue focusing lens or mirror, None for an ideal one."""
+        from . import parts
+        if self.lenses_used and self.lens2:
+            return 2 * min(s["semi"] for s in parts.lens(self.lens2)["surfaces"])
+        if self.mirrors_used and self.mirror2:
+            return 0.9 * parts.part("mirrors", self.mirror2)["diameter"]
+        return None
+
+    @property
+    def lenses_used(self):
+        """Catalogue lenses only exist where the layout has lenses."""
+        return (self.transmissive or self.lenses) and bool(self.lens1 or self.lens2)
+
+    @property
+    def traced(self):
+        """Real optics whose aberrations are traced into the resolution."""
+        return self.trace and ((self.exact_mirrors and self.czerny_turner) or self.lenses_used)
 
     @property
     def czerny_turner(self):
@@ -187,12 +279,17 @@ def auto_included_angle(spec: Spec, G: int, margin=AUTO_ANGLE_MARGIN) -> float:
     """
     if spec.transmissive:
         return 0.0
-    spec = replace(spec, exact_mirrors=False)     # clearance is geometric; skip tracing
+    spec = _untraced(spec)                         # clearance is geometric; skip tracing
     for angle in range(0, 91):
         d = analyze(replace(spec, included_deg=float(angle)), G, fixes=False)
         if d.ok and d.mirrors_clear:
             return float(min(angle + margin, 90))
     return 90.0
+
+
+def _untraced(spec, **changes):
+    """Same parts, no ray tracing: for analytic-only searches."""
+    return replace(spec, trace=False, **changes)
 
 
 def _walk_until_fits(spec, G, overrides, start, step, max_steps=400):
@@ -206,7 +303,7 @@ def _walk_until_fits(spec, G, overrides, start, step, max_steps=400):
     for _ in range(max_steps):
         if value <= 0:                             # lengths, spans and pixel counts stay positive
             return None
-        s = replace(spec, exact_mirrors=False, **overrides(value))   # length is analytic
+        s = _untraced(spec, **overrides(value))   # length is analytic
         d = analyze(s, G, fixes=False)
         if d.ok and d.spectrum_mm <= s.sensor_mm:
             return value
@@ -301,7 +398,7 @@ def analyze(spec: Spec, G: int, fixes: bool = True) -> Design:
         spectrum_mm=spectrum_mm, fold1=fold1, fold2=fold2,
         resolution_image=float(res_image), resolution_grating=float(res_grating))
     aberration = {}
-    if spec.exact_mirrors and spec.czerny_turner and np.isfinite(resolution):
+    if spec.traced and np.isfinite(resolution):
         from .layout import aberration_blur        # layout imports this module
         wl, blur = aberration_blur(spec, Design(**common, resolution=resolution))
         # No traced light at the sensor (NaN) → the design is not usable.
@@ -310,30 +407,46 @@ def analyze(spec: Spec, G: int, fixes: bool = True) -> Design:
         aberration = dict(resolution_aberration=worst, aberration_wl=tuple(map(float, wl)),
                           aberration_nm=tuple(map(float, blur)))
         if np.isnan(worst):
-            warnings.append(Issue("With exact mirrors part of the beam is clipped before the "
-                                  "sensor, so no resolution can be traced. Try fewer lines/mm "
-                                  "or the computed angle.", "included_deg"))
+            warnings.append(Issue("With real optics part of the beam is clipped before the "
+                                  "sensor, so no resolution can be traced. Try fewer lines/mm, "
+                                  "the computed angle or a narrower beam.", "included_deg"))
         elif resolution > spec.resolution and ideal <= spec.resolution:
             remedies = {}
             if fixes:
-                # Equal mirrors keep the Czerny–Turner coma cancellation; prefer a
-                # length that also fits the sensor. A narrower beam (slower mirrors)
-                # works at any length.
-                lengths = np.arange(np.ceil(max(f1, f2) / 10) * 10, FOCAL_LENGTH_MAX + 1, 10.0)
-                same = lambda v: {"f1": float(v), "f2": float(v)}
-                f = (_walk_until_resolves(asked, G, same, lengths, fit=True)
-                     or _walk_until_resolves(asked, G, same, lengths))
-                beam = _walk_until_resolves(asked, G, lambda v: {"beam_mm": float(v)},
-                                            np.arange(np.floor(spec.beam_mm) - 1, 2, -1.0))
-                if f:
-                    remedies[f"f1 = f2 = {f:g} mm"] = same(f)
+                if spec.mirrors_used:
+                    # Equal stock mirrors, longer than now: the first pair that resolves.
+                    from .parts import catalog
+                    stock = [m["id"] for m in sorted(catalog()["mirrors"], key=lambda m: m["f"])
+                             if m["f"] > max(f1, f2)]
+                    pair = lambda v: {"mirror1": v, "mirror2": v}
+                    found = (_walk_until_resolves(asked, G, pair, stock, fit=True)
+                             or _walk_until_resolves(asked, G, pair, stock))
+                    if found:
+                        remedies[f"Mirrors {found}"] = pair(found)
+                elif spec.czerny_turner:
+                    # Equal mirrors keep the Czerny–Turner coma cancellation; prefer a
+                    # length that also fits the sensor.
+                    lengths = np.arange(np.ceil(max(f1, f2) / 10) * 10, FOCAL_LENGTH_MAX + 1, 10.0)
+                    same = lambda v: {"f1": float(v), "f2": float(v)}
+                    f = (_walk_until_resolves(asked, G, same, lengths, fit=True)
+                         or _walk_until_resolves(asked, G, same, lengths))
+                    if f:
+                        remedies[f"f1 = f2 = {f:g} mm"] = same(f)
+                # A narrower beam (slower optics) works for mirrors and lenses alike; a fibre sets its own.
+                beam = None if spec.fiber else _walk_until_resolves(
+                    asked, G, lambda v: {"beam_mm": float(v)}, np.arange(np.floor(spec.beam_mm) - 1, 2, -1.0))
                 if beam:
                     remedies[f"Beam {beam:g} mm"] = {"beam_mm": float(beam)}
-            warnings.append(Issue(
-                f"Mirror aberrations add up to {worst:.2f} nm of blur, so the resolution is "
-                f"{resolution:.3g} nm instead of {ideal:.3g} nm. Fast, strongly folded mirrors "
-                f"cause it: longer equal focal lengths or a narrower beam reduce it.", "f2",
-                remedies))
+            if spec.czerny_turner:
+                text = (f"Mirror aberrations add up to {worst:.2f} nm of blur, so the resolution is "
+                        f"{resolution:.3g} nm instead of {ideal:.3g} nm. Fast, strongly folded mirrors "
+                        f"cause it: longer equal focal lengths or a narrower beam reduce it.")
+            else:
+                text = (f"Lens aberrations add up to {worst:.2f} nm of blur, so the resolution is "
+                        f"{resolution:.3g} nm instead of {ideal:.3g} nm. Colour focus shift, spherical "
+                        f"aberration and field curvature cause it: achromats, slower lenses or a "
+                        f"narrower beam reduce it.")
+            warnings.append(Issue(text, "f2", remedies))
     if spec.n_pixels < spec.sampling * (spec.wl_max - spec.wl_min) / spec.resolution:
         need = int(np.ceil(spec.sampling * (spec.wl_max - spec.wl_min) / spec.resolution))
         best = np.ceil(spec.sampling * (spec.wl_max - spec.wl_min) / spec.n_pixels * 100) / 100
@@ -341,20 +454,33 @@ def analyze(spec: Spec, G: int, fixes: bool = True) -> Design:
             f"Detector has {spec.n_pixels} pixels but the span at the target resolution needs "
             f"≥ {need} (at {spec.sampling:g} px per resolution element). No grating fixes this; "
             f"widen the target or use a longer sensor.", "n_pixels",
-            {f"Target {best:g} nm": {"resolution": float(best)}, f"Use {need} pixels": {"n_pixels": need}}))
+            {f"Target {best:g} nm": {"resolution": float(best)},
+             **({} if spec.sensor else {f"Use {need} pixels": {"n_pixels": need}})}))
     if spectrum_mm > spec.sensor_mm:
         # First guesses scale linearly (x = f2·tan Δβ); _walk_until_fits refines them.
         fit = spec.sensor_mm / spectrum_mm
         remedies = {}
         if fixes:
             c = spec.wl_center
-            f2_fit = _walk_until_fits(spec, G, lambda v: {"f2": v}, float(np.floor(f2 * fit)), -1.0)
+            f2_fit = (None if (spec.lenses_used and spec.lens2) or (spec.mirrors_used and spec.mirror2) else
+                      _walk_until_fits(spec, G, lambda v: {"f2": v}, float(np.floor(f2 * fit)), -1.0))
             half = _walk_until_fits(
                 spec, G, lambda h: {"wl_min": float(np.ceil(c - h)), "wl_max": float(np.floor(c + h))},
                 float(np.floor((spec.wl_max - spec.wl_min) * fit / 2)), -1.0)
-            px = _walk_until_fits(spec, G, lambda n: {"n_pixels": n},
-                                  int(np.ceil(spectrum_mm / (spec.pixel_um * UM_TO_MM))), 16)
-            if f2_fit and f2_fit > 0:
+            px = None if spec.sensor else _walk_until_fits(       # a catalogue sensor has its pixels
+                spec, G, lambda n: {"n_pixels": n}, int(np.ceil(spectrum_mm / (spec.pixel_um * UM_TO_MM))), 16)
+            if spec.lens2 and spec.lenses_used:
+                from .parts import nearest_lens
+                shorter = nearest_lens(spec.lens2, f2 * fit)
+                if shorter and shorter != spec.lens2:
+                    remedies[f"Lens {shorter}"] = {"lens2": shorter}
+            elif spec.mirror2 and spec.mirrors_used:
+                from .parts import catalog
+                fitting = [m for m in catalog()["mirrors"] if m["f"] <= f2 * fit]
+                if fitting:
+                    shorter = max(fitting, key=lambda m: m["f"])["id"]
+                    remedies[f"Mirror {shorter}"] = {"mirror2": shorter}
+            elif f2_fit and f2_fit > 0:
                 remedies[f"f2 = {f2_fit:g} mm"] = {"f2": f2_fit}
             if half and half > 0:
                 lo, hi = float(np.ceil(c - half)), float(np.floor(c + half))
@@ -374,7 +500,8 @@ def analyze(spec: Spec, G: int, fixes: bool = True) -> Design:
             f"at no cost.", "slit_um",
             {f"Slit {np.ceil(2 * auto_slit_um / spec.sampling):g} µm (2 px)":
              {"slit_um": float(np.ceil(2 * auto_slit_um / spec.sampling))}}))
-    if resolution > spec.resolution and not aberration.get("resolution_aberration"):
+    if resolution > spec.resolution and not any(w.startswith(("Mirror aberrations", "Lens aberrations"))
+                                                 for w in warnings):
         relaxed = float(np.ceil(resolution * 100) / 100)
         remedies = {f"Target {relaxed:g} nm": {"resolution": relaxed}}
         # A user-set slit that is too wide: the widest slit that still meets the target.
@@ -390,13 +517,37 @@ def analyze(spec: Spec, G: int, fixes: bool = True) -> Design:
         gap = np.sqrt(f1**2 + f2**2 - 2 * f1 * f2 * np.cos(np.radians(spec.included_deg)))
         m2_mm = (spec.beam_mm * np.cos(np.radians(beta_c)) / np.cos(np.radians(alpha))
                  + f2 * abs(np.radians(beta_max - beta_min))) / np.cos(t2)
-        mirrors_clear = bool(gap >= (spec.beam_mm + m2_mm) / 2)
+        need = (spec.beam_mm + m2_mm) / 2
+        if spec.lenses:
+            # Lenses sit on straight arms from the grating: the nearer one must clear the
+            # other arm, so their separation is measured across, not between centres.
+            from .parts import lens as part
+            d1 = part(spec.lens1)["diameter"] if spec.lenses_used and spec.lens1 else spec.beam_mm
+            d2 = part(spec.lens2)["diameter"] if spec.lenses_used and spec.lens2 else m2_mm
+            gap = min(f1, f2) * np.sin(np.radians(spec.included_deg))
+            need = (d1 + d2) / 2
+        mirrors_clear = bool(gap >= need)
         if not mirrors_clear:
             pair = "M1 and M2" if spec.czerny_turner else "F1 and F2"
             warnings.append(Issue(f"{pair} would overlap ({gap:.0f} mm apart, need "
-                                  f"≈{(spec.beam_mm + m2_mm) / 2:.0f} mm). Increase the included "
+                                  f"≈{need:.0f} mm). Increase the included "
                                   f"angle or the focal lengths.", "included_deg",
                                   {"Use computed angle": {"included_deg": None}}))
+    if spec.focuser_aperture and np.isfinite(alpha):
+        need2 = (spec.beam_mm * np.cos(np.radians(beta_c)) / np.cos(np.radians(alpha))
+                 + f2 * abs(np.radians(beta_max - beta_min))) / np.cos(t2)
+        if need2 > spec.focuser_aperture:
+            warnings.append(Issue(
+                f"The focusing {'mirror' if spec.czerny_turner else 'lens'} clears "
+                f"{spec.focuser_aperture:.1f} mm but the beam across the span needs {need2:.1f} mm: the "
+                f"ends of the spectrum are vignetted. A narrower beam, a shorter span or a larger "
+                f"optic avoids it.", "f2"))
+    if spec.fiber and spec.collimator_aperture and spec.fiber_cone_mm > spec.collimator_aperture:
+        lost = 1 - (spec.collimator_aperture / spec.fiber_cone_mm) ** 2
+        warnings.append(Issue(
+            f"The fibre's NA fills {spec.fiber_cone_mm:.1f} mm at the collimator, which clears "
+            f"{spec.collimator_aperture:.1f} mm: about {lost:.0%} of the light misses it. A shorter "
+            f"f1 or a lower-NA fibre avoids the loss.", "f2"))
     if 2 * spec.wl_min < spec.wl_max:
         warnings.append(Issue(f"Second order of {spec.wl_min:g} nm lands on {2 * spec.wl_min:g} nm; "
                               f"an order-sorting (long-pass) filter is needed.", "wl_max",
@@ -410,10 +561,24 @@ def analyze(spec: Spec, G: int, fixes: bool = True) -> Design:
             f"Span extends beyond the efficient range of a {blaze_nm:.0f} nm blaze "
             f"(≈{0.67 * blaze_nm:.0f}–{1.8 * blaze_nm:.0f} nm); relative efficiency "
             f"{eta[0]:.0%} at {spec.wl_min:g} nm, {eta[1]:.0%} at {spec.wl_max:g} nm.", "blaze_nm",
-            {f"Blaze at {auto:.0f} nm": {"blaze_nm": None}} if spec.blaze_nm and fits else {}))
+            _blaze_remedy(spec, G, auto, fits)))
 
     return Design(**common, resolution=resolution, warnings=warnings,
                   mirrors_clear=mirrors_clear, **aberration)
+
+
+def _blaze_remedy(spec, G, auto, fits):
+    """Better blaze: a stock grating (same kind and grooves) whose window covers the span, else the computed blaze."""
+    if spec.grating_used:
+        from .parts import catalog, part
+        kind = part("gratings", spec.grating_part)["type"]
+        better = [g for g in catalog()["gratings"] if g["type"] == kind and g["G"] == G
+                  and 0.67 * g["blaze_nm"] <= spec.wl_min and spec.wl_max <= 1.8 * g["blaze_nm"]]
+        if better:
+            pick = min(better, key=lambda g: abs(g["blaze_nm"] - auto))
+            return {f"Grating {pick['id']}": {"grating_part": pick["id"]}}
+        return {}
+    return {f"Blaze at {auto:.0f} nm": {"blaze_nm": None}} if spec.blaze_nm and fits else {}
 
 
 def recommend_groove_density(spec: Spec, options=GROOVE_OPTIONS) -> Design:
@@ -423,6 +588,9 @@ def recommend_groove_density(spec: Spec, options=GROOVE_OPTIONS) -> Design:
     Falls back to the best-resolving design that still fits, then to the valid
     design whose spectrum comes closest to fitting the sensor.
     """
+    if spec.grating_used:                          # a catalogue grating has one groove density
+        from .parts import part
+        return analyze(spec, part("gratings", spec.grating_part)["G"], fixes=False)
     designs = [analyze(spec, G, fixes=False) for G in sorted(options)]
     valid = [d for d in designs if d.ok]
     fits = [d for d in valid if d.spectrum_mm <= spec.sensor_mm]

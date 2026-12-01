@@ -169,3 +169,85 @@ def test_spot_analysis():
     assert np.all(np.array(blur) > 0.8 * np.interp([s["wl"] for s in spots], design.aberration_wl,
                                                    design.aberration_nm))
     assert all(s["rms_y"] > s["rms_x"] for s in spots)   # off-axis sphere: astigmatic line along the slit
+
+
+# ── catalogue parts ───────────────────────────────────────────────────────────
+from spectrometer import parts  # noqa: E402
+
+
+def test_catalogue_lenses_have_their_nominal_focal_length():
+    for pid in parts.lens_options():
+        part = parts.lens(pid)
+        f, ffd, bfd, _ = parts.paraxial(pid, 587.6)
+        assert abs(f / part["f_nominal"] - 1) < 0.015, pid
+        assert np.isclose(parts.paraxial(pid, 587.6, reverse=True)[1], bfd)   # flipped: front = back
+        if part["vendor"] == "Edmund Optics":                 # their files sit at the paraxial focus
+            assert np.isclose(bfd, part["surfaces"][-1]["t"], atol=0.01), pid
+    assert np.isclose(parts.index("N-BK7", 0.5875618), 1.5168, atol=1e-4)    # catalogue n_d
+
+
+@pytest.mark.parametrize("kw", [dict(lens1="AC254-050-A", lens2="EO-49-360"),
+                                dict(transmissive=False, lenses=True, lens1="LA1131-A", lens2="AC254-100-A")])
+def test_real_lenses_trace_in_2d_and_3d_alike(kw):
+    spec = _spec(beam_mm=10, **kw)
+    design = analyze(spec, 300)
+    assert spec.f1 == pytest.approx(parts.efl(spec.lens1, spec.wl_center))
+    components, slit = build_components(spec, design)
+    rays = fan_rays(slit, components[0], 15)
+    end = propagate_rays(components, rays, lmb=550e-9)[:2, :, -1]
+    y2 = (components[-1].H @ np.vstack([end, np.ones(end.shape[1])]))[1]
+    zeros = np.zeros(len(rays))
+    hits = propagate_3d(components, np.vstack([rays[:, 0], rays[:, 1], zeros]),
+                        np.vstack([np.cos(rays[:, 2]), np.sin(rays[:, 2]), zeros]), 550e-9)
+    assert np.isfinite(y2).all() and np.nanmax(np.abs(hits[1] - y2)) < 1e-9
+    assert design.resolution_aberration > 0                 # real glass: some blur
+
+
+def test_slower_beam_reduces_lens_blur_and_sensor_height_clips_spots():
+    fast = analyze(_spec(lens1="AC254-050-A", lens2="AC254-050-A"), 300)
+    slow = analyze(_spec(lens1="AC254-050-A", lens2="AC254-050-A", beam_mm=8), 300)
+    assert slow.resolution_aberration < fast.resolution_aberration / 3
+    ct = _spec(transmissive=False, exact_mirrors=True)
+    tall = spot_analysis(ct, analyze(ct, 300), [550], exact=True)[0]
+    short = replace(ct, pixel_height_um=200)
+    clipped = spot_analysis(short, analyze(short, 300), [550], exact=True)[0]
+    assert clipped["n"] < tall["n"]                         # astigmatic line longer than 0.2 mm
+
+
+def test_lens_arms_need_room_across():
+    assert not analyze(_spec(transmissive=False, lenses=True, included_deg=0, f2=150), 300).mirrors_clear
+    assert analyze(_spec(transmissive=False, lenses=True, beam_mm=10), 300).mirrors_clear
+
+
+def test_catalogue_grating_fixes_grooves_blaze_and_size():
+    spec = _spec(transmissive=False, grating_part="GR25-0605")
+    assert spec.grating_used and spec.blaze_nm == 500 and spec.grating_mm == 25
+    from spectrometer.optics import recommend_groove_density
+    assert recommend_groove_density(spec).G == 600
+    assert not _spec(grating_part="GR25-0605").grating_used     # reflective part, transmissive layout
+    # Digitised Littrow curve: GR25-0605 averages ≈ 68 % at 450 nm on the Thorlabs plot.
+    assert parts.grating_efficiency("GR25-0605", 450) == pytest.approx(0.68, abs=0.02)
+    # Off Littrow the blaze peak moves to λ·cos K.
+    k = np.cos(np.radians(20))
+    assert parts.grating_efficiency("GR25-0605", 450 * k, included_deg=40) == pytest.approx(
+        parts.grating_efficiency("GR25-0605", 450))
+
+
+def test_catalogue_mirrors_fibre_slit_and_sensor():
+    spec = _spec(transmissive=False, mirror1="CM254-100-P01", mirror2="CM254-100-P01",
+                 fiber="M15L01", sensor="S15796-2048")
+    assert spec.f1 == spec.f2 == 100
+    cone = 2 * 100 * np.tan(np.arcsin(0.22))
+    assert spec.beam_mm == pytest.approx(min(cone, 0.9 * 25.4))       # collimator clears 22.9 mm
+    assert spec.slit_um == 105 and spec.n_pixels == 2048 and spec.pixel_um == 7
+    design = analyze(spec, 300)
+    assert any("NA fills" in w for w in design.warnings)
+    qe, absolute = parts.sensor_qe("S15796-2048", 740)
+    assert absolute and qe == pytest.approx(0.43 * 1239.84 / 740, rel=0.03)
+    with_slit = replace(spec, slit_part="S50R", slit_um=None)
+    assert with_slit.slit_um == 50
+    b = parts.light_budget(with_slit, analyze(with_slit, 300), [550])
+    assert b["geometry"]["slit passes of the fibre core"] == pytest.approx(
+        parts.disc_through_slit(105, 50, 3000))
+    assert parts.disc_through_slit(100, 200, 200) == pytest.approx(1.0, abs=1e-4)
+    assert parts.disc_through_slit(100, 2, 3000) == pytest.approx(2 * 2 / (np.pi * 50), rel=0.01)
