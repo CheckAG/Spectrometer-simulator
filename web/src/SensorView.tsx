@@ -6,7 +6,7 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { wavelengthRgb, wavelengthRgbTuple } from './color'
-import { type Design, type Spec, HG_AR_LINES, blazeEfficiency, detectorSignal, lineDip } from './physics/optics'
+import { type Design, type Spec, HG_AR_LINES, detectorSignal, lineDip } from './physics/optics'
 
 const SOURCES = {
   lamp: { label: 'Hg–Ar lamp', lines: HG_AR_LINES },
@@ -15,7 +15,8 @@ const SOURCES = {
 } as const
 type Source = keyof typeof SOURCES
 
-export default function SensorView({ spec, design }: { spec: Spec; design: Design }) {
+/** `weights`: relative strength of each line on the sensor (optics, grating, sensor response). */
+export default function SensorView({ spec, design, weights }: { spec: Spec; design: Design; weights: (lines: number[]) => number[] }) {
   const [source, setSource] = useState<Source>('lamp')
   const [text, setText] = useState('486.1, 656.3')
   const [hover, setHover] = useState<number | null>(null)
@@ -29,7 +30,7 @@ export default function SensorView({ spec, design }: { spec: Spec; design: Desig
 
   const out = useMemo(() => {
     if (!lines.length) return null
-    const [wlPix, signal] = detectorSignal(spec, design, lines, lines.map((l) => blazeEfficiency(l, design.blaze_nm, spec.m)))
+    const [wlPix, signal] = detectorSignal(spec, design, lines, weights(lines))
     const peak = Math.max(...signal, 1e-12)
     const sorted = [...lines].sort((a, b) => a - b)
     const pairs = sorted
@@ -82,7 +83,7 @@ export default function SensorView({ spec, design }: { spec: Spec; design: Desig
   const hoverWl = hover !== null && out ? out.wlPix[hover] : NaN
 
   return (
-    <section className="card sensor-view">
+    <div className="sensor-view">
       <header className="card-head">
         <div>
           <h2>What the sensor sees</h2>
@@ -148,6 +149,6 @@ export default function SensorView({ spec, design }: { spec: Spec; design: Desig
           </p>
         ))}
       </div>
-    </section>
+    </div>
   )
 }

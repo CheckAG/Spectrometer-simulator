@@ -394,14 +394,18 @@ export default function Learn() {
   const [width, setWidth] = useState(0.5)
   const [bwl, setBwl] = useState(600)
   const [filter, setFilter] = useState(false)
+  const [open, setOpen] = useState(false)
+  // Folded by default; the films mount (and animate) only once opened.
   return (
-    <section className="learn-films">
-      <header className="card-head">
+    <details className="learn-films" open={open} onToggle={(e) => setOpen(e.currentTarget.open)}>
+      <summary className="card-head">
         <div>
           <h2>How a spectrometer works</h2>
-          <p className="muted">Five short films. They play when scrolled into view; the sliders change the physics.</p>
+          <p className="muted">Five short films — click to {open ? 'fold away' : 'open'}. They play when scrolled into view; the sliders change the physics.</p>
         </div>
-      </header>
+      </summary>
+      {open && (
+      <>
       <Chapter n={1} title="The journey of light" lede={<p>Follow white light from the slit to the sensor. Watch which part is doing the work at each moment.</p>}>
         {(t) => Journey(t)}
       </Chapter>
@@ -456,7 +460,9 @@ export default function Learn() {
       >
         {(t) => OrderScene(t, filter)}
       </Chapter>
-    </section>
+      </>
+      )}
+    </details>
   )
 }
 

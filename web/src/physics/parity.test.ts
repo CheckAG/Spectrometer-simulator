@@ -2,8 +2,9 @@
 // from web/scripts/make_fixtures.py; regenerate them after changing the Python side.
 import { describe, expect, test } from 'vitest'
 import fixtures from './fixtures.json'
-import { sensorHits, trace } from './layout'
-import { type Spec, analyze, detectorSignal, lineDip, recommendGrooveDensity } from './optics'
+import { sensorHits, spotAnalysis, trace } from './layout'
+import { type Spec, analyze, detectorSignal, lineDip, recommendGrooveDensity, resolutionAcross } from './optics'
+import { lensOptions, lightBudget, paraxial } from './parts'
 
 type Num = number | null
 
@@ -13,7 +14,24 @@ function close(actual: number, expected: Num, rel = 1e-9, abs = 1e-9) {
   expect(Math.abs(actual - expected), `${actual} vs ${expected}`).toBeLessThanOrEqual(abs + rel * Math.abs(expected))
 }
 
-describe.each(fixtures)('$name', (fx) => {
+describe('catalogue', () => {
+  test('lens paraxial values', () => {
+    for (const [id, ref] of Object.entries(fixtures.paraxial)) {
+      paraxial(id, 587.6).forEach((v, i) => close(v, ref.forward[i], 1e-10, 1e-10))
+      paraxial(id, 587.6, true).forEach((v, i) => close(v, ref.reverse[i], 1e-10, 1e-10))
+    }
+  })
+  test('lens order', () => expect(lensOptions()).toEqual(fixtures.lens_options))
+})
+
+type Extra = {
+  across?: Record<'slit' | 'grating' | 'aberration' | 'total' | 'rld', Num[]>
+  spots?: { wavelengths: number[]; exact: boolean; items: Record<string, Num>[] }
+  field?: { field_mm: number; items: Record<string, Num>[]; clipped_n: number[] }
+  budget?: Record<string, Num[] | Num | boolean | Record<string, number> | null>
+}
+
+describe.each(fixtures.cases)('$name', (fx) => {
   const spec = fx.spec as unknown as Spec
   const design = analyze(spec, fx.G)
 
@@ -68,5 +86,51 @@ describe.each(fixtures)('$name', (fx) => {
         close(own.length ? own.reduce((a, b) => a + b, 0) / own.length : NaN, m, 1e-7, 1e-7)
       })
     }
+  })
+})
+
+describe.each(fixtures.cases.filter((c) => 'across' in c))('$name — image quality and light', (fx) => {
+  const spec = fx.spec as unknown as Spec
+  const design = analyze(spec, fx.G)
+  const ex = fx as unknown as Extra & { trace: { wavelengths: number[] } }
+
+  test('resolution across the span', () => {
+    const got = resolutionAcross(spec, design, ex.trace.wavelengths)
+    for (const k of ['slit', 'grating', 'aberration', 'total', 'rld'] as const)
+      ex.across![k].forEach((e, i) => close(got[k][i], e, 1e-6, 1e-9))
+  })
+
+  test('spot analysis', () => {
+    const got = spotAnalysis(spec, design, ex.spots!.wavelengths, ex.spots!.exact)
+    ex.spots!.items.forEach((ref, i) => {
+      expect(got[i].n, 'rays').toBe(ref.n)
+      for (const k of ['rms_x', 'rms_y', 'rms_r', 'geo', 'airy', 'aberration_nm', 'centroid_mm', 'defocus_mm'] as const)
+        close(got[i][k], ref[k], 1e-6, 1e-6)
+    })
+  })
+
+  test('spots up the slit', () => {
+    const { wavelengths, exact } = ex.spots!
+    const got = spotAnalysis(spec, design, wavelengths, exact, 6, ex.field!.field_mm, false)
+    ex.field!.items.forEach((ref, i) => {
+      expect(got[i].n, 'rays').toBe(ref.n)
+      for (const k of ['rms_x', 'rms_y', 'geo', 'aberration_nm', 'centroid_mm', 'z_mm'] as const) close(got[i][k], ref[k], 1e-6, 1e-6)
+    })
+    const clipped = spotAnalysis(spec, design, wavelengths, exact, 6, ex.field!.field_mm)
+    expect(clipped.map((x) => x.n)).toEqual(ex.field!.clipped_n)
+  })
+
+  test('light budget', () => {
+    const got = lightBudget(spec, design, ex.spots!.wavelengths)
+    const ref = ex.budget!
+    for (const k of ['collimator', 'grating', 'focuser', 'optics', 'sensor'] as const) {
+      const r = ref[k] as Num[] | null
+      if (r === null) expect(got[k], k).toBeNull()
+      else r.forEach((e, i) => close(got[k]![i], e, 1e-9, 1e-12))
+    }
+    expect(got.sensor_absolute).toBe(ref.sensor_absolute)
+    expect(Object.keys(got.geometry)).toEqual(Object.keys(ref.geometry as Record<string, number>))
+    for (const [k, v] of Object.entries(ref.geometry as Record<string, number>)) close(got.geometry[k], v, 1e-6, 1e-9)
+    close(got.geometric, ref.geometric as number, 1e-6, 1e-9)
   })
 })
