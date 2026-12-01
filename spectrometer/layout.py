@@ -217,22 +217,27 @@ def hexapolar_pupil(rings=6):
     return np.array(u), np.array(v)
 
 
-def spot_analysis(spec: Spec, design: Design, wavelengths_nm, exact=False, rings=6):
+def spot_analysis(spec: Spec, design: Design, wavelengths_nm, exact=False, rings=6, field_mm=0.0, clip_height=True):
     """
     Geometric spot diagrams at the sensor, as in a lens-design report: a point
-    at the slit centre, a hexapolar pupil filling the collimator, traced in 3-D
-    (propagate_3d). Per wavelength (list of dicts):
+    on the slit, `field_mm` up from its centre, a hexapolar pupil filling the
+    collimator, traced in 3-D (propagate_3d). `clip_height` False: the sensor
+    is taken as tall as needed, to see spots that land off a short pixel row.
+    Per wavelength (list of dicts):
       dx_um, dz_um — hits relative to the centroid, along the dispersion (x)
                      and the slit height (z); n / n_rays — rays that arrive;
       rms_x, rms_y, rms_r, geo — RMS along x, along z, radial, and the largest
                      radius (µm); airy — Airy radius 1.22·λ·N (µm), N = f2 / beam;
       aberration_nm — 2.355·RMSx / |dx/dλ|, the spectral blur only x causes;
-      centroid_mm  — centroid along the sensor; defocus_mm — best focus
+      centroid_mm  — centroid along the sensor; z_mm — centroid along the
+                     slit height (0 = the pixel row's centre); defocus_mm — best focus
                      (tangential, layout._best_focus) minus the sensor plane.
     """
     components, slit = build_components(spec, design, exact=exact)
     first, sensor = components[0], components[-1]
-    source = np.r_[slit.mean(axis=1), 0.0]
+    if not clip_height:
+        sensor.height = None
+    source = np.r_[slit.mean(axis=1), field_mm]
     u, v = hexapolar_pupil(rings)
     h = 0.999 * first.aperture / 2
     along = np.array([np.sin(first.theta), np.cos(first.theta)])   # element's in-plane axis
@@ -267,7 +272,8 @@ def spot_analysis(spec: Spec, design: Design, wavelengths_nm, exact=False, rings
             geo=float(np.sqrt(dx ** 2 + dz ** 2).max()) if ok.any() else float("nan"),
             airy=float(1.22 * wl * 1e-3 * spec.f2 / beam2[k]),
             aberration_nm=float(2.355 * rms_x * 1e-3 / abs(dx_dl[k])),
-            centroid_mm=float(centroid[k]), defocus_mm=float(defocus),
+            centroid_mm=float(centroid[k]), z_mm=float(z[k, ok].mean()) if ok.any() else float("nan"),
+            defocus_mm=float(defocus),
             defocus_blur_um=float(abs(defocus) * beam2[k] / spec.f2 * 1e3)))
     return spots
 
