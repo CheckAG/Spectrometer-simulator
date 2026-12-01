@@ -78,9 +78,13 @@ export interface BenchProps {
   onF1: (v: number) => void
   onF2: (v: number) => void
   onAngle: (v: number) => void
+  fixed: [boolean, boolean] // f1 / f2 set by a catalogue part: no drag handle
+  onPick: (k: number) => void // element clicked: choose its catalogue part
+  onSlit: () => void
+  selected: number | null // element index (4 = the slit), outlined
 }
 
-export default function Bench({ spec, design, exact, stray, highlight, onF1, onF2, onAngle }: BenchProps) {
+export default function Bench({ spec, design, exact, stray, highlight, onF1, onF2, onAngle, fixed, onPick, onSlit, selected }: BenchProps) {
   const svg = useRef<SVGSVGElement>(null)
   const [drag, setDrag] = useState<{ kind: DragKind; box: number[]; x0: number; angle0: number } | null>(null)
 
@@ -208,7 +212,7 @@ export default function Bench({ spec, design, exact, stray, highlight, onF1, onF
   const fmtF = (v: number) => `${v.toFixed(0)} mm`
 
   return (
-    <div className="bench-stage" style={{ height: size[0] ? Math.min(640, Math.max(280, (size[0] * box[3]) / box[2])) : undefined }}>
+    <div className="bench-stage">
     <svg className="bench-holes" viewBox={box.map((v) => v.toFixed(2)).join(' ')} aria-hidden>
       <defs>
         {/* Breadboard: M6 holes on a 25 mm pitch, aligned to the optical axis origin. */}
@@ -227,7 +231,7 @@ export default function Bench({ spec, design, exact, stray, highlight, onF1, onF
       onPointerUp={() => setDrag(null)}
       onPointerCancel={() => setDrag(null)}
       role="img"
-      aria-label={`Ray trace of the ${spec.transmissive ? '4f lens' : 'Czerny–Turner mirror'} spectrometer`}
+      aria-label={`Ray trace of the ${spec.transmissive ? '4f lens' : spec.lenses ? 'reflection grating with lenses' : 'Czerny–Turner mirror'} spectrometer`}
     >
 
       {scene.parts.map(({ c, points, label }, k) => {
@@ -235,13 +239,14 @@ export default function Bench({ spec, design, exact, stray, highlight, onF1, onF
         const f = (c as unknown as { f?: number }).f
         const detail = c.type === 'grating' ? `${design.G} l/mm` : c.type === 'sensor' ? `${spec.n_pixels} px` : fmtF(Math.abs(f ?? 0))
         return (
-          <g key={c.name} className={`part ${highlight.has(k) ? 'flagged' : ''}`}>
-            <polygon points={points} fill={color} fillOpacity={0.28} stroke={color} strokeWidth={u * 0.18} />
+          <g key={c.name} className={`part ${highlight.has(k) ? 'flagged' : ''} ${selected === k ? 'selected' : ''}`}>
+            <polygon points={points} className="pickable" onClick={() => onPick(k)} fill={color} fillOpacity={0.28} stroke={color} strokeWidth={u * 0.18} />
             <text x={label[0]} y={-label[1]} fontSize={u * 2.1} fill={color} textAnchor="middle" className="part-label">
               <tspan fontWeight={700}>{c.name}</tspan>
               <tspan x={label[0]} dy={u * 2.3} fontSize={u * 1.6} className="part-detail">{detail}</tspan>
             </text>
-            {(k === 0 || k === 2) && (
+            <title>{`${c.name} · click to choose a catalogue part`}</title>
+            {(k === 0 || k === 2) && !fixed[k / 2] && (
               <circle
                 cx={c.pos[0]}
                 cy={-c.pos[1]}
@@ -285,7 +290,7 @@ export default function Bench({ spec, design, exact, stray, highlight, onF1, onF
         const g = 0.4
         const j = u * 3
         return (
-          <g className="slit">
+          <g className={`slit pickable ${selected === 4 ? 'selected' : ''}`} onClick={onSlit}>
             <line x1={sx + g * ax} y1={-(sy + g * ay)} x2={sx + (g + j) * ax} y2={-(sy + (g + j) * ay)} stroke={SLIT_COLOR} strokeWidth={u * 0.6} />
             <line x1={sx - g * ax} y1={-(sy - g * ay)} x2={sx - (g + j) * ax} y2={-(sy - (g + j) * ay)} stroke={SLIT_COLOR} strokeWidth={u * 0.6} />
             <text x={sx - (j + u * 3) * ax} y={-(sy - (j + u * 3) * ay)} fontSize={u * 2.1} fill={SLIT_COLOR} textAnchor="middle" fontWeight={700}>

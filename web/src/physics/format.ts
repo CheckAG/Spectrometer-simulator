@@ -17,3 +17,6 @@ export const f = (x: number, d: number) => x.toFixed(d)
 
 /** Python `format(x, '.0%')`. */
 export const pct = (x: number) => `${(x * 100).toFixed(0)}%`
+
+/** Python `str(float)`: shortest repr, integers as `25.0`. */
+export const pyFloat = (x: number) => (Number.isInteger(x) ? x.toFixed(1) : String(x))

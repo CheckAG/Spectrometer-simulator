@@ -2,14 +2,14 @@
 
 import { type ReactNode, useEffect, useState } from 'react'
 import { ELEMENT_COLOR } from './color'
-import { GROOVE_OPTIONS } from './physics/config'
-import { type Design, type Issue, type Spec, blazeEfficiency, defaultBlazeWavelength, designOk, sensorMm } from './physics/optics'
+import { type Design, type Issue, type Spec, blazeEfficiency, czernyTurner, designOk, sensorMm } from './physics/optics'
+import { part } from './physics/parts'
 import { type Inputs, LIMITS, clamp } from './state'
 
 type Lim = keyof typeof LIMITS
 
 /** A number typed in place inside running text; commits on blur / Enter. */
-export function Token({ value, limit, onChange, label, digits = 0 }: { value: number; limit: Lim; onChange: (v: number) => void; label: string; digits?: number }) {
+export function Token({ value, limit, onChange, label, digits = 0, disabled = false }: { value: number; limit: Lim; onChange: (v: number) => void; label: string; digits?: number; disabled?: boolean }) {
   const show = (v: number) => (Number.isInteger(v) ? String(v) : v.toFixed(digits || 2).replace(/0+$/, '').replace(/\.$/, ''))
   const [text, setText] = useState(show(value))
   useEffect(() => setText(show(value)), [value])
@@ -22,6 +22,7 @@ export function Token({ value, limit, onChange, label, digits = 0 }: { value: nu
     <input
       className="token"
       aria-label={label}
+      disabled={disabled}
       inputMode="decimal"
       value={text}
       size={Math.max(text.length, 2)}
@@ -39,25 +40,42 @@ export function Token({ value, limit, onChange, label, digits = 0 }: { value: nu
   )
 }
 
-export function Sentence({ s, set }: { s: Inputs; set: (patch: Partial<Inputs>) => void }) {
+const LAYOUTS: [string, boolean, boolean][] = [
+  ['4f transmission (lenses)', true, false],
+  ['Czerny–Turner (mirrors)', false, false],
+  ['Reflection grating + lenses', false, true],
+]
+
+/** The requirement, compact: target, span and layout. */
+export function SpecBar({ s, set }: { s: Inputs; set: (patch: Partial<Inputs>) => void }) {
   const num = (k: Lim) => (v: number) => set({ [k]: v })
+  const current = LAYOUTS.findIndex(([, t, l]) => s.transmissive === t && (t || s.lenses === l))
   return (
-    <p className="sentence">
-      Resolve <Token label="target resolution, nm" value={s.resolution} limit="resolution" onChange={num('resolution')} digits={2} /> nm
-      across <Token label="shortest wavelength, nm" value={s.wl_min} limit="wl_min" onChange={num('wl_min')} />–
-      <Token label="longest wavelength, nm" value={s.wl_max} limit="wl_max" onChange={num('wl_max')} /> nm on a{' '}
-      <Token label="pixel count" value={s.n_pixels} limit="n_pixels" onChange={num('n_pixels')} /> ×{' '}
-      <Token label="pixel pitch, µm" value={s.pixel_um} limit="pixel_um" onChange={num('pixel_um')} digits={1} /> µm sensor, with a{' '}
-      <span className="switch" role="radiogroup" aria-label="Layout">
-        <button role="radio" aria-checked={s.transmissive} onClick={() => set({ transmissive: true, angle: null })}>
-          lens (4f)
-        </button>
-        <button role="radio" aria-checked={!s.transmissive} onClick={() => set({ transmissive: false, angle: null })}>
-          mirror (Czerny–Turner)
-        </button>
-      </span>{' '}
-      spectrometer.
-    </p>
+    <div className="specbar">
+      <span>
+        Resolve <Token label="target resolution, nm" value={s.resolution} limit="resolution" onChange={num('resolution')} digits={2} /> nm
+      </span>
+      <span>
+        across <Token label="shortest wavelength, nm" value={s.wl_min} limit="wl_min" onChange={num('wl_min')} />–
+        <Token label="longest wavelength, nm" value={s.wl_max} limit="wl_max" onChange={num('wl_max')} /> nm
+      </span>
+      <label>
+        <span className="muted">Layout</span>
+        <select
+          value={current}
+          onChange={(e) => {
+            const [, transmissive, lenses] = LAYOUTS[Number(e.target.value)]
+            // A grating part of the other kind (transmissive / reflective) no longer fits.
+            const keep = s.grating_part && part('gratings', s.grating_part).type === (transmissive ? 'transmissive' : 'reflective')
+            set({ transmissive, lenses, angle: null, grating_part: keep ? s.grating_part : null })
+          }}
+        >
+          {LAYOUTS.map(([label], i) => (
+            <option key={label} value={i}>{label}</option>
+          ))}
+        </select>
+      </label>
+    </div>
   )
 }
 
@@ -106,6 +124,9 @@ export function Diagnostics({ design, onFix, onHover }: { design: Design; onFix:
   )
 }
 
+export const layoutName = (spec: Spec) =>
+  spec.transmissive ? '4f transmission spectrometer' : czernyTurner(spec) ? 'Czerny–Turner spectrometer' : 'Reflection grating with lenses'
+
 function Row({ k, v, unit, note }: { k: string; v: ReactNode; unit?: string; note?: string }) {
   return (
     <div className="ds-row" title={note}>
@@ -146,7 +167,7 @@ export function Datasheet({ spec, design, G }: { spec: Spec; design: Design; G: 
       <header className="card-head">
         <div>
           <h2>Datasheet</h2>
-          <p className="muted">{spec.transmissive ? '4f transmission spectrometer' : 'Czerny–Turner spectrometer'}</p>
+          <p className="muted">{layoutName(spec)}</p>
         </div>
       </header>
       <div className="ds-grid">
@@ -155,7 +176,7 @@ export function Datasheet({ spec, design, G }: { spec: Spec; design: Design; G: 
           <Row k="Resolution" v={fmt(design.resolution, 3)} unit="nm" />
           <Row k="  slit / pixel limit" v={fmt(design.resolution_image, 3)} unit="nm" />
           <Row k="  grating limit" v={fmt(design.resolution_grating, 3)} unit="nm" />
-          {design.aberration_nm.length > 0 && <Row k="  mirror aberrations" v={`${fmt(Math.min(...design.aberration_nm), 2)}–${fmt(Math.max(...design.aberration_nm), 2)}`} unit="nm" />}
+          {design.aberration_nm.length > 0 && <Row k="  aberrations (traced)" v={`${fmt(Math.min(...design.aberration_nm), 2)}–${fmt(Math.max(...design.aberration_nm), 2)}`} unit="nm" />}
           <Row k="Dispersion (reciprocal)" v={fmt(design.rld, 2)} unit="nm/mm" />
           <Row k="Spectrum length" v={`${fmt(design.spectrum_mm, 2)} of ${sensor.toFixed(2)}`} unit="mm" />
           <div className="fill" aria-label={`Sensor ${fmt(fill * 100, 0)} % used`}>
@@ -174,54 +195,12 @@ export function Datasheet({ spec, design, G }: { spec: Spec; design: Design; G: 
         <dl>
           <h3>Optics</h3>
           <Row k="Slit width" v={fmt(design.slit_um, 1)} unit="µm" />
-          <Row k="f1 · f2" v={`${spec.f1} · ${spec.f2}`} unit="mm" />
-          <Row k="Beam" v={`${spec.beam_mm} mm · f/${(spec.f1 / spec.beam_mm).toFixed(1)}`} />
-          {!spec.transmissive && <Row k="Mirror off-axis M1 · M2" v={`${fmt(design.fold1, 1)} · ${fmt(design.fold2, 1)}`} unit="°" />}
+          <Row k="f1 · f2" v={`${+spec.f1.toFixed(2)} · ${+spec.f2.toFixed(2)}`} unit="mm" note="Catalogue lenses: effective focal length at the span centre" />
+          <Row k="Beam" v={`${+spec.beam_mm.toFixed(2)} mm · f/${(spec.f1 / spec.beam_mm).toFixed(1)}`} />
+          {czernyTurner(spec) && <Row k="Mirror off-axis M1 · M2" v={`${fmt(design.fold1, 1)} · ${fmt(design.fold2, 1)}`} unit="°" />}
           {!ok && <p className="verdict bad">No valid geometry for this grating.</p>}
         </dl>
       </div>
-    </section>
-  )
-}
-
-export function Tune({ s, set, design, recommendedG, autoAngle }: { s: Inputs; set: (p: Partial<Inputs>) => void; design: Design; recommendedG: number; autoAngle: number }) {
-  const blazeAuto = defaultBlazeWavelength(s.wl_min, s.wl_max)
-  return (
-    <section className="card tune">
-      <h2>Fine-tune</h2>
-      <label>
-        <span>Grating</span>
-        <select value={design.G} onChange={(e) => set({ G: Number(e.target.value) })}>
-          {GROOVE_OPTIONS.map((g) => (
-            <option key={g} value={g}>
-              {g} l/mm{g === recommendedG ? ' ★ recommended' : ''}
-            </option>
-          ))}
-        </select>
-        {s.G !== null && s.G !== recommendedG && <button className="link" onClick={() => set({ G: null })}>use recommended</button>}
-      </label>
-      <label>
-        <span>Included angle <b>{design.included_deg.toFixed(0)}°</b></span>
-        <input type="range" min={0} max={90} value={design.included_deg} onChange={(e) => set({ angle: Number(e.target.value) })} />
-        {s.angle !== null ? <button className="link" onClick={() => set({ angle: null })}>use computed ({autoAngle}°)</button> : <small className="muted">computed</small>}
-      </label>
-      <label>
-        <span>Pixels per resolution element <b>{s.sampling}</b></span>
-        <input type="range" min={1} max={10} step={0.5} value={s.sampling} onChange={(e) => set({ sampling: Number(e.target.value) })} />
-      </label>
-      <label>
-        <span>Beam diameter <b>{s.beam_mm} mm</b></span>
-        <input type="range" min={LIMITS.beam_mm[0]} max={LIMITS.beam_mm[1]} step={0.1} value={s.beam_mm} onChange={(e) => set({ beam_mm: Number(e.target.value) })} />
-      </label>
-      <label>
-        <span>Blaze wavelength <b>{(s.blaze ?? blazeAuto).toFixed(0)} nm</b></span>
-        <input type="range" min={Math.max(100, Math.round(s.wl_min * 0.5))} max={Math.round(s.wl_max * 1.5)} value={Math.round(s.blaze ?? blazeAuto)} onChange={(e) => set({ blaze: Number(e.target.value) })} />
-        {s.blaze !== null && <button className="link" onClick={() => set({ blaze: null })}>use computed ({blazeAuto.toFixed(0)} nm)</button>}
-      </label>
-      <label className="check" title={s.transmissive ? 'Czerny–Turner only' : 'Trace real spherical mirrors: spherical aberration, coma, off-axis focus shift'}>
-        <input type="checkbox" checked={s.exact} disabled={s.transmissive} onChange={(e) => set({ exact: e.target.checked })} />
-        Real mirrors (trace aberrations){s.transmissive && <small className="muted"> · mirror layout only</small>}
-      </label>
     </section>
   )
 }

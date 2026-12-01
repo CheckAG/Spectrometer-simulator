@@ -15,8 +15,9 @@ import {
   GROOVE_OPTIONS,
   LENS_APERTURE,
 } from './config'
-import { f as fx, g, pct } from './format'
+import { f as fx, g, pct, pyFloat } from './format'
 import { aberrationBlur } from './layout'
+import { catalog, efl, lens, nearestLens, part } from './parts'
 
 const NM_TO_MM = 1e-6
 const UM_TO_MM = 1e-3
@@ -40,6 +41,19 @@ export interface Spec {
   n_glass: number
   blaze_nm: number | null // null → default
   exact_mirrors: boolean
+  lenses: boolean // reflective grating with lenses instead of mirrors
+  slit_um: number | null // null → sized so its image spans `sampling` pixels
+  // Catalogue parts (parts.ts); each fixes the inputs it stands for (resolveSpec).
+  lens1: string | null
+  lens2: string | null
+  pixel_height_um: number | null
+  mirror1: string | null
+  mirror2: string | null
+  grating_part: string | null
+  sensor: string | null
+  slit_part: string | null
+  fiber: string | null
+  trace: boolean // false: skip ray tracing (analytic searches)
 }
 
 export type SpecInput = Pick<Spec, 'wl_min' | 'wl_max' | 'resolution' | 'pixel_um' | 'n_pixels' | 'f1' | 'f2'> &
@@ -56,9 +70,82 @@ export function makeSpec(s: SpecInput): Spec {
     n_glass: 1.5,
     blaze_nm: null,
     exact_mirrors: false,
+    lenses: false,
+    slit_um: null,
+    lens1: null,
+    lens2: null,
+    pixel_height_um: null,
+    mirror1: null,
+    mirror2: null,
+    grating_part: null,
+    sensor: null,
+    slit_part: null,
+    fiber: null,
+    trace: true,
     ...s,
   }
 }
+
+const isSet = (x: string | null | undefined): x is string => typeof x === 'string' && x.length > 0
+
+/** Reflective grating with concave mirrors (folded, off-axis). */
+export const czernyTurner = (s: Spec) => !s.transmissive && !s.lenses
+/** Catalogue lenses only exist where the layout has lenses. */
+export const lensesUsed = (s: Spec) => (s.transmissive || s.lenses) && (isSet(s.lens1) || isSet(s.lens2))
+export const mirrorsUsed = (s: Spec) => czernyTurner(s) && (isSet(s.mirror1) || isSet(s.mirror2))
+/** A catalogue grating of the kind this layout needs. */
+export const gratingUsed = (s: Spec) =>
+  isSet(s.grating_part) && (part('gratings', s.grating_part).type === 'transmissive') === s.transmissive
+/** Real optics whose aberrations are traced into the resolution. */
+export const traced = (s: Spec) => s.trace && ((s.exact_mirrors && czernyTurner(s)) || lensesUsed(s))
+/** Beam diameter a fibre's NA fills at the collimator. */
+export const fiberConeMm = (s: Spec) => 2 * s.f1 * Math.tan(Math.asin(part('fibers', s.fiber!).na))
+/** Clear aperture (mm) of a catalogue collimator / focusing optic, null for an ideal one. */
+export function collimatorAperture(s: Spec): number | null {
+  if (lensesUsed(s) && isSet(s.lens1)) return 2 * Math.min(...lens(s.lens1).surfaces.map((x) => x.semi))
+  if (mirrorsUsed(s) && isSet(s.mirror1)) return 0.9 * part('mirrors', s.mirror1).diameter
+  return null
+}
+export function focuserAperture(s: Spec): number | null {
+  if (lensesUsed(s) && isSet(s.lens2)) return 2 * Math.min(...lens(s.lens2).surfaces.map((x) => x.semi))
+  if (mirrorsUsed(s) && isSet(s.mirror2)) return 0.9 * part('mirrors', s.mirror2).diameter
+  return null
+}
+
+/** Apply catalogue parts to the inputs they fix — Spec.__post_init__ in the Python core (idempotent). */
+export function resolveSpec(spec: Spec): Spec {
+  const s = { ...spec }
+  if (![s.lens1, s.lens2, s.mirror1, s.mirror2, s.grating_part, s.sensor, s.slit_part, s.fiber].some(isSet)) return s
+  if (lensesUsed(s)) {
+    if (isSet(s.lens1)) s.f1 = efl(s.lens1, wlCenter(s))
+    if (isSet(s.lens2)) s.f2 = efl(s.lens2, wlCenter(s))
+  }
+  if (mirrorsUsed(s)) {
+    if (isSet(s.mirror1)) s.f1 = part('mirrors', s.mirror1).f
+    if (isSet(s.mirror2)) s.f2 = part('mirrors', s.mirror2).f
+  }
+  if (isSet(s.sensor)) {
+    const p = part('sensors', s.sensor)
+    s.pixel_um = p.pixel_um
+    s.n_pixels = p.n_pixels
+    s.pixel_height_um = p.pixel_height_um
+  }
+  if (isSet(s.slit_part)) s.slit_um = part('slits', s.slit_part).width_um
+  if (isSet(s.fiber)) {
+    if (s.slit_um === null || s.slit_um === undefined) s.slit_um = part('fibers', s.fiber).core_um // the fibre end is the slit
+    const ca = collimatorAperture(s)
+    s.beam_mm = ca ? Math.min(fiberConeMm(s), ca) : fiberConeMm(s)
+  }
+  if (gratingUsed(s)) {
+    const p = part('gratings', s.grating_part!)
+    s.blaze_nm = p.blaze_nm
+    s.grating_mm = p.size_mm[0]
+  }
+  return s
+}
+
+/** Same Spec with changes, parts re-applied (Python's dataclasses.replace). */
+export const replaceSpec = (s: Spec, changes: Partial<Spec>) => resolveSpec({ ...s, ...changes })
 
 export const wlCenter = (s: Spec) => (s.wl_min + s.wl_max) / 2
 export const sensorMm = (s: Spec) => s.n_pixels * s.pixel_um * UM_TO_MM
@@ -141,13 +228,16 @@ export const foldAngle = (clearance: number, distance: number) =>
 /** Default included angle: 0 transmissive; reflective = smallest clearing angle + margin. */
 export function autoIncludedAngle(spec: Spec, G: number, margin = AUTO_ANGLE_MARGIN): number {
   if (spec.transmissive) return 0
-  const geometric = { ...spec, exact_mirrors: false } // clearance is geometric: skip tracing
+  const geometric = untraced(spec) // clearance is geometric: skip tracing
   for (let angle = 0; angle <= 90; angle++) {
     const d = analyze({ ...geometric, included_deg: angle }, G, false)
     if (designOk(d) && d.mirrors_clear) return Math.min(angle + margin, 90)
   }
   return 90
 }
+
+/** Same parts, no ray tracing: for analytic-only searches. */
+const untraced = (spec: Spec, changes: Partial<Spec> = {}) => replaceSpec(spec, { ...changes, trace: false })
 
 /** First value from `start` (by `step`) at which the spectrum fits the sensor. */
 function walkUntilFits(
@@ -161,7 +251,7 @@ function walkUntilFits(
   let value = start
   for (let i = 0; i < maxSteps; i++) {
     if (value <= 0) return null
-    const s = { ...spec, exact_mirrors: false, ...overrides(value) }
+    const s = untraced(spec, overrides(value)) // length is analytic
     const d = analyze(s, G, false)
     if (designOk(d) && d.spectrum_mm <= sensorMm(s)) return value
     value += step
@@ -170,15 +260,15 @@ function walkUntilFits(
 }
 
 /** First of `values` at which the traced resolution meets the target (and fits, if asked). */
-function walkUntilResolves(
+function walkUntilResolves<T>(
   spec: Spec,
   G: number,
-  overrides: (v: number) => Partial<Spec>,
-  values: number[],
+  overrides: (v: T) => Partial<Spec>,
+  values: T[],
   fit = false,
-): number | null {
+): T | null {
   for (const v of values) {
-    const s = { ...spec, ...overrides(v) }
+    const s = replaceSpec(spec, overrides(v))
     const d = analyze(s, G, false)
     if (designOk(d) && d.resolution <= s.resolution && (!fit || d.spectrum_mm <= sensorMm(s))) return v
   }
@@ -193,10 +283,10 @@ const arange = (start: number, stop: number, step: number) => {
 
 /** Evaluate a spectrometer built from `spec` with a G lines/mm grating. */
 export function analyze(specIn: Spec, G: number, fixes = true): Design {
-  const asked = specIn
+  const asked = resolveSpec(specIn) // before the angle is filled in, for fixes
   const spec: Spec & { included_deg: number } = {
-    ...specIn,
-    included_deg: specIn.included_deg ?? autoIncludedAngle(specIn, G),
+    ...asked,
+    included_deg: asked.included_deg ?? autoIncludedAngle(asked, G),
   }
   const { m, f1, f2 } = spec
   const center = wlCenter(spec)
@@ -211,8 +301,9 @@ export function analyze(specIn: Spec, G: number, fixes = true): Design {
   const blazeNm = spec.blaze_nm || defaultBlazeWavelength(spec.wl_min, spec.wl_max)
   const thetaB = blazeAngle(blazeNm, G, spec.included_deg, m, spec.transmissive, spec.n_glass)
 
-  const fold1 = spec.transmissive ? 0 : foldAngle((spec.grating_mm + spec.beam_mm) / 2, f1)
-  const fold2 = spec.transmissive ? 0 : foldAngle((spec.grating_mm + sensor) / 2, f2)
+  const ct = czernyTurner(spec) // lenses sit on axis: nothing folds
+  const fold1 = ct ? foldAngle((spec.grating_mm + spec.beam_mm) / 2, f1) : 0
+  const fold2 = ct ? foldAngle((spec.grating_mm + sensor) / 2, f2) : 0
 
   // Detector on the focal plane, tilted by fold2: x(λ) = f2·[tan(Δβ − fold2) + tan(fold2)].
   const t2 = rad(fold2)
@@ -224,22 +315,26 @@ export function analyze(specIn: Spec, G: number, fixes = true): Design {
   const rld = 1 / (f2Eff * D)
 
   // Slit imaged with magnification (f2/f1)·(cos α / cos β).
-  const imageMm = spec.sampling * spec.pixel_um * UM_TO_MM
+  const pitch = spec.pixel_um * UM_TO_MM
   const mag = (f2Eff / f1) * (Math.cos(rad(alpha)) / Math.cos(rad(betaC)))
-  const slitUm = imageMm / mag / UM_TO_MM
+  const autoSlitUm = (spec.sampling * pitch) / mag / UM_TO_MM
+  const slitUm = spec.slit_um || autoSlitUm
+  const imageMm = slitUm * UM_TO_MM * mag
+  // A user-set slit imaging under 2 pixels is pixel-limited (Nyquist); the sized one keeps `sampling`.
+  const limitMm = spec.slit_um ? Math.max(imageMm, 2 * pitch) : imageMm
 
   let footprint = spec.beam_mm / Math.cos(rad(alpha))
   if (footprint > spec.grating_mm) {
     warnings.push(
       issue(
-        `Beam footprint on grating (${fx(footprint, 1)} mm) exceeds grating size (${spec.grating_mm} mm); light is clipped.`,
+        `Beam footprint on grating (${fx(footprint, 1)} mm) exceeds grating size (${pyFloat(spec.grating_mm)} mm); light is clipped.`,
         'included_deg',
       ),
     )
     footprint = spec.grating_mm
   }
 
-  const resImage = rld * imageMm
+  const resImage = rld * limitMm
   const resGrating = center / (m * G * footprint)
   let resolution = Math.hypot(resImage, resGrating)
 
@@ -274,7 +369,7 @@ export function analyze(specIn: Spec, G: number, fixes = true): Design {
     resolution_grating: resGrating,
   }
   let aberration = { resolution_aberration: 0, aberration_wl: [] as number[], aberration_nm: [] as number[] }
-  if (spec.exact_mirrors && !spec.transmissive && Number.isFinite(resolution)) {
+  if (traced(spec) && Number.isFinite(resolution)) {
     const probe: Design = { ...common, resolution, warnings: [], mirrors_clear: true, ...aberration }
     const [wl, blur] = aberrationBlur(spec, probe)
     const ideal = resolution
@@ -284,28 +379,36 @@ export function analyze(specIn: Spec, G: number, fixes = true): Design {
     if (Number.isNaN(worst)) {
       warnings.push(
         issue(
-          'With exact mirrors part of the beam is clipped before the sensor, so no resolution can be traced. Try fewer lines/mm or the computed angle.',
+          'With real optics part of the beam is clipped before the sensor, so no resolution can be traced. Try fewer lines/mm, the computed angle or a narrower beam.',
           'included_deg',
         ),
       )
     } else if (resolution > spec.resolution && ideal <= spec.resolution) {
       const remedies: Record<string, Partial<Spec>> = {}
       if (fixes) {
-        // Equal mirrors keep the Czerny–Turner coma cancellation; prefer a length that also fits.
-        const lengths = arange(Math.ceil(Math.max(f1, f2) / 10) * 10, FOCAL_LENGTH_MAX + 1, 10)
-        const same = (v: number) => ({ f1: v, f2: v })
-        const fl = walkUntilResolves(asked, G, same, lengths, true) ?? walkUntilResolves(asked, G, same, lengths)
-        const beam = walkUntilResolves(asked, G, (v) => ({ beam_mm: v }), arange(Math.floor(spec.beam_mm) - 1, 2, -1))
-        if (fl) remedies[`f1 = f2 = ${g(fl)} mm`] = same(fl)
+        if (mirrorsUsed(spec)) {
+          // Equal stock mirrors, longer than now: the first pair that resolves.
+          const stock = [...catalog.mirrors].sort((a, b) => a.f - b.f).filter((x) => x.f > Math.max(f1, f2)).map((x) => x.id)
+          const pair = (v: string) => ({ mirror1: v, mirror2: v })
+          const found = walkUntilResolves(asked, G, pair, stock, true) ?? walkUntilResolves(asked, G, pair, stock)
+          if (found) remedies[`Mirrors ${found}`] = pair(found)
+        } else if (ct) {
+          // Equal mirrors keep the Czerny–Turner coma cancellation; prefer a length that also fits.
+          const lengths = arange(Math.ceil(Math.max(f1, f2) / 10) * 10, FOCAL_LENGTH_MAX + 1, 10)
+          const same = (v: number) => ({ f1: v, f2: v })
+          const fl = walkUntilResolves(asked, G, same, lengths, true) ?? walkUntilResolves(asked, G, same, lengths)
+          if (fl) remedies[`f1 = f2 = ${g(fl)} mm`] = same(fl)
+        }
+        // A narrower beam works for mirrors and lenses alike; a fibre sets its own.
+        const beam = spec.fiber
+          ? null
+          : walkUntilResolves(asked, G, (v: number) => ({ beam_mm: v }), arange(Math.floor(spec.beam_mm) - 1, 2, -1))
         if (beam) remedies[`Beam ${g(beam)} mm`] = { beam_mm: beam }
       }
-      warnings.push(
-        issue(
-          `Mirror aberrations add up to ${fx(worst, 2)} nm of blur, so the resolution is ${g(resolution, 3)} nm instead of ${g(ideal, 3)} nm. Fast, strongly folded mirrors cause it: longer equal focal lengths or a narrower beam reduce it.`,
-          'f2',
-          remedies,
-        ),
-      )
+      const text = ct
+        ? `Mirror aberrations add up to ${fx(worst, 2)} nm of blur, so the resolution is ${g(resolution, 3)} nm instead of ${g(ideal, 3)} nm. Fast, strongly folded mirrors cause it: longer equal focal lengths or a narrower beam reduce it.`
+        : `Lens aberrations add up to ${fx(worst, 2)} nm of blur, so the resolution is ${g(resolution, 3)} nm instead of ${g(ideal, 3)} nm. Colour focus shift, spherical aberration and field curvature cause it: achromats, slower lenses or a narrower beam reduce it.`
+      warnings.push(issue(text, 'f2', remedies))
     }
   }
 
@@ -317,7 +420,7 @@ export function analyze(specIn: Spec, G: number, fixes = true): Design {
       issue(
         `Detector has ${spec.n_pixels} pixels but the span at the target resolution needs ≥ ${need} (at ${g(spec.sampling)} px per resolution element). No grating fixes this; widen the target or use a longer sensor.`,
         'n_pixels',
-        { [`Target ${g(best)} nm`]: { resolution: best }, [`Use ${need} pixels`]: { n_pixels: need } },
+        { [`Target ${g(best)} nm`]: { resolution: best }, ...(spec.sensor ? {} : { [`Use ${need} pixels`]: { n_pixels: need } }) },
       ),
     )
   }
@@ -325,7 +428,8 @@ export function analyze(specIn: Spec, G: number, fixes = true): Design {
     const fit = sensor / spectrumMm // first guesses scale linearly; the walks refine them
     const remedies: Record<string, Partial<Spec>> = {}
     if (fixes) {
-      const f2Fit = walkUntilFits(spec, G, (v) => ({ f2: v }), Math.floor(f2 * fit), -1)
+      const stockF2 = (lensesUsed(spec) && isSet(spec.lens2)) || (mirrorsUsed(spec) && isSet(spec.mirror2))
+      const f2Fit = stockF2 ? null : walkUntilFits(spec, G, (v) => ({ f2: v }), Math.floor(f2 * fit), -1)
       const half = walkUntilFits(
         spec,
         G,
@@ -333,8 +437,19 @@ export function analyze(specIn: Spec, G: number, fixes = true): Design {
         Math.floor((span * fit) / 2),
         -1,
       )
-      const px = walkUntilFits(spec, G, (n) => ({ n_pixels: n }), Math.ceil(spectrumMm / (spec.pixel_um * UM_TO_MM)), 16)
-      if (f2Fit && f2Fit > 0) remedies[`f2 = ${g(f2Fit)} mm`] = { f2: f2Fit }
+      const px = spec.sensor // a catalogue sensor has its pixels
+        ? null
+        : walkUntilFits(spec, G, (n) => ({ n_pixels: n }), Math.ceil(spectrumMm / (spec.pixel_um * UM_TO_MM)), 16)
+      if (isSet(spec.lens2) && lensesUsed(spec)) {
+        const shorter = nearestLens(spec.lens2, f2 * fit)
+        if (shorter && shorter !== spec.lens2) remedies[`Lens ${shorter}`] = { lens2: shorter }
+      } else if (isSet(spec.mirror2) && mirrorsUsed(spec)) {
+        const fitting = catalog.mirrors.filter((x) => x.f <= f2 * fit)
+        if (fitting.length) {
+          const shorter = fitting.reduce((a, b) => (b.f > a.f ? b : a)).id
+          remedies[`Mirror ${shorter}`] = { mirror2: shorter }
+        }
+      } else if (f2Fit && f2Fit > 0) remedies[`f2 = ${g(f2Fit)} mm`] = { f2: f2Fit }
       if (half && half > 0) {
         const lo = Math.ceil(center - half)
         const hi = Math.floor(center + half)
@@ -354,30 +469,71 @@ export function analyze(specIn: Spec, G: number, fixes = true): Design {
       ),
     )
   }
-  if (resolution > spec.resolution && !aberration.resolution_aberration) {
-    const relaxed = Math.ceil(resolution * 100) / 100
+  if (spec.slit_um && imageMm < 2 * pitch && Number.isFinite(resolution)) {
+    const twoPx = Math.ceil((2 * autoSlitUm) / spec.sampling)
     warnings.push(
-      issue(`Achieved resolution ${g(resolution, 3)} nm is worse than the ${g(spec.resolution)} nm target.`, 'resolution', {
-        [`Target ${g(relaxed)} nm`]: { resolution: relaxed },
-      }),
+      issue(
+        `The ${g(slitUm)} µm slit images to ${fx(imageMm / pitch, 1)} pixels; below 2 pixels the detector, not the slit, sets the resolution, so a wider slit gives more light at no cost.`,
+        'slit_um',
+        { [`Slit ${g(twoPx)} µm (2 px)`]: { slit_um: twoPx } },
+      ),
     )
   }
+  if (resolution > spec.resolution && !warnings.some((w) => w.text.startsWith('Mirror aberrations') || w.text.startsWith('Lens aberrations'))) {
+    const relaxed = Math.ceil(resolution * 100) / 100
+    const remedies: Record<string, Partial<Spec>> = { [`Target ${g(relaxed)} nm`]: { resolution: relaxed } }
+    // A user-set slit that is too wide: the widest slit that still meets the target.
+    const room = spec.resolution ** 2 - resGrating ** 2
+    if (spec.slit_um && room > 0 && Math.sqrt(room) / rld >= 2 * pitch) {
+      const narrow = Math.floor(Math.sqrt(room) / rld / mag / UM_TO_MM)
+      if (narrow > 0) remedies[`Slit ${g(narrow)} µm`] = { slit_um: narrow }
+    }
+    warnings.push(
+      issue(`Achieved resolution ${g(resolution, 3)} nm is worse than the ${g(spec.resolution)} nm target.`, 'resolution', remedies),
+    )
+  }
+  const need2 =
+    ((spec.beam_mm * Math.cos(rad(betaC))) / Math.cos(rad(alpha)) + f2 * Math.abs(rad(betaMax - betaMin))) / Math.cos(t2)
   if (!spec.transmissive && Number.isFinite(alpha)) {
     // Mirrors sit f1 and f2 from the grating, (α − β) apart as seen from it.
-    const gap = Math.sqrt(f1 ** 2 + f2 ** 2 - 2 * f1 * f2 * Math.cos(rad(spec.included_deg)))
-    const m2Mm =
-      ((spec.beam_mm * Math.cos(rad(betaC))) / Math.cos(rad(alpha)) + f2 * Math.abs(rad(betaMax - betaMin))) /
-      Math.cos(t2)
-    mirrorsClear = gap >= (spec.beam_mm + m2Mm) / 2
+    let gap = Math.sqrt(f1 ** 2 + f2 ** 2 - 2 * f1 * f2 * Math.cos(rad(spec.included_deg)))
+    let need = (spec.beam_mm + need2) / 2
+    if (spec.lenses) {
+      // Lens arms: the nearer lens must clear the other arm, measured across.
+      const d1 = lensesUsed(spec) && isSet(spec.lens1) ? lens(spec.lens1).diameter : spec.beam_mm
+      const d2 = lensesUsed(spec) && isSet(spec.lens2) ? lens(spec.lens2).diameter : need2
+      gap = Math.min(f1, f2) * Math.sin(rad(spec.included_deg))
+      need = (d1 + d2) / 2
+    }
+    mirrorsClear = gap >= need
     if (!mirrorsClear) {
       warnings.push(
         issue(
-          `M1 and M2 would overlap (${fx(gap, 0)} mm apart, need ≈${fx((spec.beam_mm + m2Mm) / 2, 0)} mm). Increase the included angle or the focal lengths.`,
+          `${ct ? 'M1 and M2' : 'F1 and F2'} would overlap (${fx(gap, 0)} mm apart, need ≈${fx(need, 0)} mm). Increase the included angle or the focal lengths.`,
           'included_deg',
           { 'Use computed angle': { included_deg: null } },
         ),
       )
     }
+  }
+  const ca2 = focuserAperture(spec)
+  if (ca2 && Number.isFinite(alpha) && need2 > ca2) {
+    warnings.push(
+      issue(
+        `The focusing ${ct ? 'mirror' : 'lens'} clears ${fx(ca2, 1)} mm but the beam across the span needs ${fx(need2, 1)} mm: the ends of the spectrum are vignetted. A narrower beam, a shorter span or a larger optic avoids it.`,
+        'f2',
+      ),
+    )
+  }
+  const ca1 = collimatorAperture(spec)
+  if (spec.fiber && ca1 && fiberConeMm(spec) > ca1) {
+    const lost = 1 - (ca1 / fiberConeMm(spec)) ** 2
+    warnings.push(
+      issue(
+        `The fibre's NA fills ${fx(fiberConeMm(spec), 1)} mm at the collimator, which clears ${fx(ca1, 1)} mm: about ${pct(lost)} of the light misses it. A shorter f1 or a lower-NA fibre avoids the loss.`,
+        'f2',
+      ),
+    )
   }
   if (2 * spec.wl_min < spec.wl_max) {
     warnings.push(
@@ -395,7 +551,7 @@ export function analyze(specIn: Spec, G: number, fixes = true): Design {
       issue(
         `Span extends beyond the efficient range of a ${fx(blazeNm, 0)} nm blaze (≈${fx(0.67 * blazeNm, 0)}–${fx(1.8 * blazeNm, 0)} nm); relative efficiency ${pct(blazeEfficiency(spec.wl_min, blazeNm, m))} at ${g(spec.wl_min)} nm, ${pct(blazeEfficiency(spec.wl_max, blazeNm, m))} at ${g(spec.wl_max)} nm.`,
         'blaze_nm',
-        spec.blaze_nm && fits ? { [`Blaze at ${fx(auto, 0)} nm`]: { blaze_nm: null } } : {},
+        blazeRemedy(spec, G, auto, fits),
       ),
     )
   }
@@ -403,8 +559,50 @@ export function analyze(specIn: Spec, G: number, fixes = true): Design {
   return { ...common, resolution, warnings, mirrors_clear: mirrorsClear, ...aberration }
 }
 
+/** Better blaze: a stock grating (same kind and grooves) whose window covers the span, else the computed blaze. */
+function blazeRemedy(spec: Spec, G: number, auto: number, fits: boolean): Record<string, Partial<Spec>> {
+  if (gratingUsed(spec)) {
+    const kind = part('gratings', spec.grating_part!).type
+    const better = catalog.gratings.filter(
+      (x) => x.type === kind && x.G === G && 0.67 * x.blaze_nm <= spec.wl_min && spec.wl_max <= 1.8 * x.blaze_nm,
+    )
+    if (!better.length) return {}
+    const pick = better.reduce((a, b) => (Math.abs(b.blaze_nm - auto) < Math.abs(a.blaze_nm - auto) ? b : a))
+    return { [`Grating ${pick.id}`]: { grating_part: pick.id } }
+  }
+  return spec.blaze_nm && fits ? { [`Blaze at ${fx(auto, 0)} nm`]: { blaze_nm: null } } : {}
+}
+
+/**
+ * Resolution (nm FWHM) at each wavelength and its parts — port of
+ * resolution_across: slit (constant bandpass; 2-pixel floor for a set slit),
+ * grating λ/(m·N), aberration (given, else the design's traced blur), total.
+ */
+export function resolutionAcross(spec: Spec, design: Design, wls: number[], aberrationNm?: number[]) {
+  const t2 = rad(design.fold2)
+  const rld = wls.map((wl) => {
+    const beta = diffractionAngle(wl, design.G, design.alpha, spec.m)
+    const dxdl = (spec.f2 / Math.cos(rad(beta - design.beta_center) - t2) ** 2) * angularDispersion(design.G, beta, spec.m)
+    return 1 / dxdl
+  })
+  const pitch = spec.pixel_um * UM_TO_MM
+  let slit = wls.map(() => design.resolution_image)
+  if (spec.slit_um) {
+    const mag = ((spec.f2 / Math.cos(t2) ** 2) / spec.f1) * (Math.cos(rad(design.alpha)) / Math.cos(rad(design.beta_center)))
+    const bandpass = design.rld * design.slit_um * UM_TO_MM * mag
+    slit = rld.map((r) => Math.max(bandpass, 2 * pitch * r))
+  }
+  const grating = wls.map((wl) => (design.resolution_grating * wl) / wlCenter(spec))
+  const aberration =
+    aberrationNm ?? wls.map((wl) => (design.aberration_wl.length ? interp(wl, design.aberration_wl, design.aberration_nm) : 0))
+  const total = wls.map((_, i) => Math.sqrt(slit[i] ** 2 + grating[i] ** 2 + aberration[i] ** 2))
+  return { wl: wls, slit, grating, aberration, total, rld }
+}
+
 /** Lowest stock G that meets the target and fits; else best-resolving fit; else closest to fitting. */
-export function recommendGrooveDensity(spec: Spec, options = GROOVE_OPTIONS): Design {
+export function recommendGrooveDensity(specIn: Spec, options = GROOVE_OPTIONS): Design {
+  const spec = resolveSpec(specIn)
+  if (gratingUsed(spec)) return analyze(spec, part('gratings', spec.grating_part!).G, false) // one groove density
   const designs = [...options].sort((a, b) => a - b).map((G) => analyze(spec, G, false))
   const valid = designs.filter(designOk)
   const fits = valid.filter((d) => d.spectrum_mm <= sensorMm(spec))

@@ -214,6 +214,19 @@ def test_slower_beam_reduces_lens_blur_and_sensor_height_clips_spots():
     assert clipped["n"] < tall["n"]                         # astigmatic line longer than 0.2 mm
 
 
+def test_spots_up_the_slit():
+    spec = _spec(transmissive=False, lenses=True, lens1="EO-49-356", lens2="EO-49-360", beam_mm=12,
+                 pixel_height_um=200)
+    design = analyze(spec, 300)
+    centre = spot_analysis(spec, design, [600])[0]
+    assert abs(centre["z_mm"]) < 1e-9
+    assert spot_analysis(spec, design, [600], field_mm=1.5)[0]["n"] == 0   # lands off the 0.2 mm pixels
+    edge = spot_analysis(spec, design, [600], field_mm=1.5, clip_height=False)[0]
+    # Imaged at -f2/f1 (inverted, magnified 2x) and blurrier off axis.
+    assert edge["z_mm"] == pytest.approx(-1.5 * spec.f2 / spec.f1, rel=0.01)
+    assert edge["rms_x"] > centre["rms_x"]
+
+
 def test_lens_arms_need_room_across():
     assert not analyze(_spec(transmissive=False, lenses=True, included_deg=0, f2=150), 300).mirrors_clear
     assert analyze(_spec(transmissive=False, lenses=True, beam_mm=10), 300).mirrors_clear

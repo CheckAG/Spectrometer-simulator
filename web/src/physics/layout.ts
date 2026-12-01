@@ -1,7 +1,8 @@
-/** Physical layouts (4f, Czerny–Turner) built from a design, and traced — port of spectrometer/layout.py. */
+/** Physical layouts (4f, Czerny–Turner, reflective grating with lenses) built from a design, and traced — port of spectrometer/layout.py. */
 
 import { N_RAYS, N_SOURCE_POINTS } from './config'
-import type { Design, Spec } from './optics'
+import { type Design, type Spec, czernyTurner, diffractionAngle, focuserAperture, lensesUsed, mirrorsUsed } from './optics'
+import { makeLens } from './parts'
 import {
   ExactSphericalMirror,
   Grating,
@@ -11,6 +12,7 @@ import {
   Sensor,
   SphericalMirror,
   fanRays,
+  propagate3d,
   propagateRays,
   tileRays,
 } from './tracer'
@@ -41,24 +43,41 @@ export function buildComponents(spec: Spec, design: Design, m?: number, exact = 
   let elements: OpticalElement[]
   let slitPos: [number, number]
   let slitDir: number
+  // F2 faces the centre ray, so edge wavelengths land off-centre and slanted: size it for the worse side.
+  const worst = rad(
+    Math.max(Math.abs(design.beta_max - design.beta_center), Math.abs(design.beta_min - design.beta_center)),
+  )
+  const f2Aperture = 1.02 * (beam2 / Math.cos(worst) + 2 * f2 * Math.tan(worst))
+  const center = (spec.wl_min + spec.wl_max) / 2
+  // Ideal lens, or the catalogue lens standing in for it.
+  const lens = (id: string | null, f: number, ap: number, pos: [number, number], th: number, name: string, role: 'collimator' | 'camera') =>
+    id ? makeLens(id, pos, th, f, ap, role, center, `${name} · ${id}`) : Lens(f, ap, pos, th, name)
 
   if (spec.transmissive) {
     const outDir = -(alpha + beta) // tracer β has the opposite sign
     const thetaElem = -outDir
     const pF2 = add([2 * f1, 0], f2, unit(outDir))
     const pSensor = add(pF2, f2, unit(outDir))
-    const worst = rad(
-      Math.max(Math.abs(design.beta_max - design.beta_center), Math.abs(design.beta_min - design.beta_center)),
-    )
-    const f2Aperture = 1.02 * (beam2 / Math.cos(worst) + 2 * f2 * Math.tan(worst))
     elements = [
-      Lens(f1, spec.beam_mm, [f1, 0], 0, 'F1'),
+      lens(spec.lens1, f1, spec.beam_mm, [f1, 0], 0, 'F1', 'collimator'),
       new Grating(design.G, spec.grating_mm, [2 * f1, 0], alpha, order, true),
-      Lens(f2, f2Aperture, pF2, thetaElem, 'F2'),
+      lens(spec.lens2, f2, f2Aperture, pF2, thetaElem, 'F2', 'camera'),
       new Sensor(spectrumSensor(spec), pSensor, thetaElem, 'Sensor'),
     ]
     slitPos = [0, 0]
     slitDir = 0
+  } else if (spec.lenses) {
+    // Same grating placement as the Czerny–Turner; each lens on its arm facing the grating.
+    const toF1 = alpha - Math.PI / 2
+    const toF2 = beta - Math.PI / 2
+    slitDir = toF1 + Math.PI
+    slitPos = add([0, 0], 2 * f1, unit(toF1))
+    elements = [
+      lens(spec.lens1, f1, spec.beam_mm, add([0, 0], f1, unit(toF1)), -slitDir, 'F1', 'collimator'),
+      new Grating(design.G, spec.grating_mm, [0, 0], -Math.PI / 2, order, false),
+      lens(spec.lens2, f2, f2Aperture, add([0, 0], f2, unit(toF2)), -toF2, 'F2', 'camera'),
+      new Sensor(spectrumSensor(spec), add([0, 0], 2 * f2, unit(toF2)), -toF2, 'Sensor'),
+    ]
   } else {
     // Grating at the origin, normal pointing down; M1 at α from the normal, M2 at β.
     const toM1 = alpha - Math.PI / 2
@@ -79,10 +98,13 @@ export function buildComponents(spec: Spec, design: Design, m?: number, exact = 
     const off1 = -rad(design.fold1) // negative: fold outward, away from the grating
     const off2 = -rad(design.fold2)
     slitDir = toM1 + 2 * off1
-    const [m1] = fold(f1, pM1, slitDir, off1, spec.beam_mm, 'M1')
+    const named = mirrorsUsed(spec)
+    const [m1] = fold(f1, pM1, slitDir, off1, spec.beam_mm, named && spec.mirror1 ? `M1 · ${spec.mirror1}` : 'M1')
     // Ideal: slit on M1's front focal plane; exact sphere: tangential focus f·cos(off).
     slitPos = add(pM1, -(exact ? f1 * Math.cos(off1) : f1 / Math.cos(off1)), unit(slitDir))
-    const [m2, focal] = fold(f2, pM2, toM2, off2, (beam2 + spread) / Math.cos(off2), 'M2')
+    let m2Aperture = (beam2 + spread) / Math.cos(off2)
+    if (named && spec.mirror2) m2Aperture = Math.min(m2Aperture, focuserAperture(spec)!) // a catalogue mirror is only so big
+    const [m2, focal] = fold(f2, pM2, toM2, off2, m2Aperture, named && spec.mirror2 ? `M2 · ${spec.mirror2}` : 'M2')
     let sensorPos: [number, number] = focal
     let sensorTheta = m2.theta
     if (exact) {
@@ -101,6 +123,18 @@ export function buildComponents(spec: Spec, design: Design, m?: number, exact = 
       new Sensor(spectrumSensor(spec), sensorPos, sensorTheta, 'Sensor'),
     ]
   }
+
+  if (lensesUsed(spec)) {
+    // Real lenses: sensor through the traced best foci of the span ends (design order),
+    // centred on the centre focus — colour focus shift and field curvature move them.
+    const g = elements[1] as Grating
+    const designOrder = [elements[0], new Grating(design.G, spec.grating_mm, g.pos, g.theta, spec.m, g.transmissive), elements[2]]
+    const foci = [spec.wl_min, center, spec.wl_max].map((wl) => bestFocus(designOrder, slitPos, wl))
+    if (foci.every((p) => Number.isFinite(p[0]) && Number.isFinite(p[1]))) {
+      elements[3] = new Sensor(spectrumSensor(spec), foci[1], Math.PI / 2 - Math.atan2(foci[2][1] - foci[0][1], foci[2][0] - foci[0][0]), 'Sensor')
+    }
+  }
+  if (spec.pixel_height_um) (elements[3] as Sensor).height = spec.pixel_height_um * 1e-3
 
   // Slit: short line perpendicular to the chief ray leaving it.
   const half = (design.slit_um * 1e-3) / 2
@@ -154,7 +188,7 @@ const sensorY = (sensor: OpticalElement, x: number, y: number) => sensor.toLocal
  */
 export function aberrationBlur(spec: Spec, design: Design, nWl = 9, nRays = 201): [number[], number[]] {
   const wls = Array.from({ length: nWl }, (_, i) => spec.wl_min + ((spec.wl_max - spec.wl_min) * i) / (nWl - 1))
-  if (spec.transmissive) return [wls, wls.map(() => 0)]
+  if (!(czernyTurner(spec) || lensesUsed(spec))) return [wls, wls.map(() => 0)] // ideal lenses
   const { elements, slit } = buildComponents(spec, design, undefined, true)
   const mid: [number, number] = [
     slit.reduce((s, p) => s + p[0], 0) / slit.length,
@@ -213,3 +247,99 @@ export function sensorHits(t: Trace): Float64Array {
   })
 }
 
+
+/** Unit-disc sample points (u, v): 1 + 6 + 12 + … rays; rings = 6 gives 127. */
+export function hexapolarPupil(rings = 6): [number[], number[]] {
+  const u = [0], v = [0]
+  for (let k = 1; k <= rings; k++) {
+    for (let j = 0; j < 6 * k; j++) {
+      const phi = (2 * Math.PI * j) / (6 * k)
+      u.push((k / rings) * Math.cos(phi))
+      v.push((k / rings) * Math.sin(phi))
+    }
+  }
+  return [u, v]
+}
+
+export interface Spot {
+  wl: number
+  dx_um: number[] // along the dispersion, from the centroid
+  dz_um: number[] // along the slit
+  n: number
+  n_rays: number
+  rms_x: number
+  rms_y: number
+  rms_r: number
+  geo: number
+  airy: number
+  aberration_nm: number
+  centroid_mm: number
+  z_mm: number // centroid along the slit height; 0 = the pixel row's centre
+  defocus_mm: number
+  defocus_blur_um: number
+}
+
+/**
+ * Geometric spot diagrams — port of spot_analysis: a point `fieldMm` up the
+ * slit, a hexapolar pupil filling the collimator, traced in 3-D.
+ * `clipHeight` false: the sensor taken as tall as needed (spots off a short pixel row).
+ */
+export function spotAnalysis(spec: Spec, design: Design, wavelengths: number[], exact = false, rings = 6, fieldMm = 0, clipHeight = true): Spot[] {
+  const { elements, slit } = buildComponents(spec, design, undefined, exact)
+  const first = elements[0]
+  const sensor = elements[elements.length - 1]
+  if (!clipHeight) (sensor as Sensor).height = null
+  const source: [number, number, number] = [
+    slit.reduce((s, p) => s + p[0], 0) / slit.length,
+    slit.reduce((s, p) => s + p[1], 0) / slit.length,
+    fieldMm,
+  ]
+  const [u, v] = hexapolarPupil(rings)
+  const h = (0.999 * first.aperture) / 2
+  const along = [Math.sin(first.theta), Math.cos(first.theta)]
+  const dirs = u.map((ui, i) => {
+    const t = [first.pos[0] + h * ui * along[0] - source[0], first.pos[1] + h * ui * along[1] - source[1], h * v[i] - source[2]]
+    const len = Math.hypot(t[0], t[1], t[2])
+    return [t[0] / len, t[1] / len, t[2] / len] as [number, number, number]
+  })
+  const n = u.length
+  const hits = wavelengths.map((wl) => propagate3d(elements, source, dirs, new Float64Array(n).fill(wl * 1e-9)))
+  const ok = hits.map((hs) => hs.map((p) => Number.isFinite(p[1]) && Number.isFinite(p[2])))
+  const centroid = hits.map((hs) => {
+    const ys = hs.map((p) => p[1]).filter(Number.isFinite)
+    return ys.length ? ys.reduce((a, b) => a + b, 0) / ys.length : NaN
+  })
+  const W = wavelengths.length
+  const dxdl = centroid.map((_, i) => {
+    if (W < 2) return NaN
+    if (i === 0) return (centroid[1] - centroid[0]) / (wavelengths[1] - wavelengths[0])
+    if (i === W - 1) return (centroid[i] - centroid[i - 1]) / (wavelengths[i] - wavelengths[i - 1])
+    return (centroid[i + 1] - centroid[i - 1]) / (wavelengths[i + 1] - wavelengths[i - 1])
+  })
+  return wavelengths.map((wl, k) => {
+    const kept = hits[k].filter((_, i) => ok[k][i])
+    const my = kept.reduce((s, p) => s + p[1], 0) / kept.length
+    const mz = kept.reduce((s, p) => s + p[2], 0) / kept.length
+    const dx = kept.map((p) => (p[1] - my) * 1e3)
+    const dz = kept.map((p) => (p[2] - mz) * 1e3)
+    const mean = (a: number[]) => a.reduce((s, x) => s + x, 0) / a.length
+    const rmsX = kept.length ? Math.sqrt(mean(dx.map((x) => x * x))) : NaN
+    const focus = bestFocus(elements.slice(0, -1), [source[0], source[1]], wl)
+    const defocus = sensor.toLocal(focus[0], focus[1])[0]
+    const beta = rad(diffractionAngle(wl, design.G, design.alpha, spec.m))
+    const beam2 = (spec.beam_mm * Math.cos(beta)) / Math.cos(rad(design.alpha))
+    return {
+      wl, dx_um: dx, dz_um: dz, n: kept.length, n_rays: n,
+      rms_x: rmsX,
+      rms_y: kept.length ? Math.sqrt(mean(dz.map((x) => x * x))) : NaN,
+      rms_r: kept.length ? Math.sqrt(mean(dx.map((x, i) => x * x + dz[i] * dz[i]))) : NaN,
+      geo: kept.length ? Math.max(...dx.map((x, i) => Math.hypot(x, dz[i]))) : NaN,
+      airy: (1.22 * wl * 1e-3 * spec.f2) / beam2,
+      aberration_nm: (2.355 * rmsX * 1e-3) / Math.abs(dxdl[k]),
+      centroid_mm: centroid[k],
+      z_mm: kept.length ? mz : NaN,
+      defocus_mm: defocus,
+      defocus_blur_um: ((Math.abs(defocus) * beam2) / spec.f2) * 1e3,
+    }
+  })
+}
