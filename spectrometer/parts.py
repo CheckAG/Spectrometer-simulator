@@ -41,9 +41,11 @@ def index(glass, wl_um):
     return np.sqrt(1 + B1 * w2 / (w2 - C1) + B2 * w2 / (w2 - C2) + B3 * w2 / (w2 - C3))
 
 
-def _sequence(part_id, reverse):
-    """[(R, thickness to the next surface, glass after it, semi)] in travel order."""
-    s = lens(part_id)["surfaces"]
+def _sequence(part_id, reverse, scale=1.0):
+    """[(R, thickness to the next surface, glass after it, semi)] in travel order,
+    every length × `scale` (a prescription scaled to another focal length, same glasses)."""
+    s = [{**x, "R": None if x["R"] is None else x["R"] * scale, "t": x["t"] * scale,
+          "semi": x["semi"] * scale} for x in lens(part_id)["surfaces"]]
     seq = [(x["R"], x["t"], x["glass"], x["semi"]) for x in s]
     if not reverse:
         return seq
@@ -57,12 +59,12 @@ def _sequence(part_id, reverse):
     return out
 
 
-def paraxial(part_id, wl_nm, reverse=False):
+def paraxial(part_id, wl_nm, reverse=False, scale=1.0):
     """
     (EFL, front focal distance before the first vertex, back focal distance
     after the last vertex, total glass length), mm, at wl_nm.
     """
-    seq = _sequence(part_id, reverse)
+    seq = _sequence(part_id, reverse, scale)
     M = np.eye(2)
     n1 = 1.0
     for k, (R, t, glass, _) in enumerate(seq):
@@ -77,11 +79,11 @@ def paraxial(part_id, wl_nm, reverse=False):
     return -1 / C, -D / C, -A / C, length
 
 
-def efl(part_id, wl_nm):
-    return paraxial(part_id, wl_nm)[0]
+def efl(part_id, wl_nm, scale=1.0):
+    return paraxial(part_id, wl_nm, scale=scale)[0]
 
 
-def make_lens(part_id, pos, theta, f, aperture, role, wl_nm, name=""):
+def make_lens(part_id, pos, theta, f, aperture, role, wl_nm, name="", scale=1.0):
     """
     A RealLens standing in for an ideal lens of focal length f at `pos`:
     role "collimator" puts its front focal point (at wl_nm) where the ideal
@@ -91,14 +93,32 @@ def make_lens(part_id, pos, theta, f, aperture, role, wl_nm, name=""):
     collimated beam on their first surface.
     """
     reverse = role == "collimator"
-    seq = _sequence(part_id, reverse)
-    lens_f, ffd, bfd, length = paraxial(part_id, wl_nm, reverse)
+    seq = _sequence(part_id, reverse, scale)
+    lens_f, ffd, bfd, length = paraxial(part_id, wl_nm, reverse, scale)
     x = -f + ffd if role == "collimator" else f - bfd - length
     surfaces = []
     for R, t, glass, semi in seq:
         surfaces.append((x, R, semi, lambda w, g=glass: index(g, w)))
         x += t
     return RealLens(surfaces, lens_f, aperture, pos, theta, name=name or part_id)
+
+
+FLATTENER_GLASS, FLATTENER_T = "N-BK7", 2.5      # mm, centre thickness
+
+
+def flattener_prescription(f, wl_nm):
+    """(R of the curved face, thickness, index) of a plano-cylindrical field flattener of
+    focal length f: curved face toward F2, plano face toward the sensor."""
+    n = float(index(FLATTENER_GLASS, wl_nm * 1e-3))
+    return (n - 1) * f, FLATTENER_T, n
+
+
+def make_flattener(f, x_front, semi, pos, theta, wl_nm):
+    """The flattener as a cylindrical RealLens in F2's local frame, curved face at x_front."""
+    R, t, _ = flattener_prescription(f, wl_nm)
+    surfaces = [(x_front, R, semi, lambda w: index(FLATTENER_GLASS, w)),
+                (x_front + t, None, semi, lambda w: index(None, w))]
+    return RealLens(surfaces, f, 2 * semi, pos, theta, name=f"Flattener f = {f:g}", cylinder=True)
 
 
 def lens_options():
@@ -135,8 +155,10 @@ def coating_reflectance(coating_id, wl_nm):
 
 
 def lens_transmission(part_id, wl_nm):
-    """Two air–glass surfaces with the lens's AR coating (cemented interfaces and glass absorption neglected)."""
-    return (1 - coating_reflectance(lens(part_id)["coating"], wl_nm)) ** 2
+    """Two air–glass surfaces with the lens's AR coating (cemented interfaces and glass absorption
+    neglected); None when the catalogue has no curve for its coating."""
+    coating = lens(part_id).get("coating")
+    return None if coating is None else (1 - coating_reflectance(coating, wl_nm)) ** 2
 
 
 def mirror_reflectance(part_id, wl_nm):
@@ -213,9 +235,8 @@ def light_budget(spec, design, wl_nm):
             slit = part("slits", spec.slit_part)
             geometry["slit passes of the fibre core"] = disc_through_slit(
                 fiber["core_um"], slit["width_um"], slit["height_mm"] * 1e3)
-        ca = spec.collimator_aperture
-        if ca and spec.fiber_cone_mm > ca:
-            geometry["collimator catches of the fibre cone"] = (ca / spec.fiber_cone_mm) ** 2
+        if spec.fiber_cone_mm > spec.beam_mm:          # collimator clear aperture or the stop
+            geometry["collimator catches of the fibre cone"] = (spec.beam_mm / spec.fiber_cone_mm) ** 2
     footprint = spec.beam_mm / np.cos(np.radians(design.alpha))
     geometry["grating catches of the beam"] = float(min(1.0, spec.grating_mm / footprint))
     if spec.pixel_height_um:

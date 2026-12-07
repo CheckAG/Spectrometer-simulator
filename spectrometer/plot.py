@@ -75,7 +75,7 @@ def _glyph(c, back, transmissive):
     t = np.linspace(-h, h, 41)
     if getattr(c, "surfaces", None):               # catalogue lens: its real surface profiles
         def sag(xv, R, y):
-            return xv + (0 if R is None else R - np.sign(R) * np.sqrt(R ** 2 - y ** 2))
+            return xv + (np.zeros_like(y) if R is None else R - np.sign(R) * np.sqrt(R ** 2 - y ** 2))
         (x1, R1, s1, _), (xn, Rn, sn, _) = c.surfaces[0], c.surfaces[-1]
         y1, yn = np.linspace(-s1, s1, 41), np.linspace(sn, -sn, 41)
         x, y = np.r_[sag(x1, R1, y1), sag(xn, Rn, yn)], np.r_[y1, yn]

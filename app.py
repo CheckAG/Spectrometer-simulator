@@ -17,7 +17,7 @@ from spectrometer.config import (
     LENS_APERTURE, GRATING_APERTURE,
 )
 from spectrometer import parts
-from spectrometer.layout import spot_analysis
+from spectrometer.layout import spot_analysis, sensor_tilt
 from spectrometer.optics import (Spec, analyze, recommend_groove_density, detector_signal, line_dip,
                     HG_AR_LINES, blaze_efficiency, default_blaze_wavelength, resolution_across)
 from spectrometer.plot import (ray_figure, detector_figure, efficiency_figure, resolution_figure,
@@ -41,6 +41,8 @@ DEFAULTS = {
     # Catalogue part ids (spectrometer/parts.py); None = ideal / custom.
     "lens1": None, "lens2": None, "mirror1": None, "mirror2": None, "grating_part": None,
     "sensor": None, "slit_part": None, "fiber": None,
+    # Beam and camera extras; None = off / fitted.
+    "stop": None, "lens_scale": 1.0, "flat_f": None, "flat_gap": None, "tilt": None, "sensor_dist": None,
 }
 PART_KINDS = {"lens1": "lenses", "lens2": "lenses", "mirror1": "mirrors", "mirror2": "mirrors",
               "grating_part": "gratings", "sensor": "sensors", "slit_part": "slits", "fiber": "fibers"}
@@ -53,6 +55,8 @@ LIMITS = {
     "angle": (INCLUDED_ANGLE_MIN, INCLUDED_ANGLE_MAX),
     "blaze": (WAVELENGTH_MIN, WAVELENGTH_MAX), "beam_mm": (2.0, GRATING_APERTURE),
     "slit": (1.0, 2000.0),
+    "stop": (1.0, GRATING_APERTURE), "lens_scale": (0.2, 5.0), "flat_f": (-500.0, -5.0),
+    "flat_gap": (0.0, 300.0), "tilt": (-30.0, 30.0), "sensor_dist": (0.0, 300.0),
 }
 ss = st.session_state
 
@@ -88,6 +92,10 @@ def use_sensor():
         ss.pixel_um, ss.n_pixels = float(part["pixel_um"]), int(part["n_pixels"])
 
 
+for key, default in DEFAULTS.items():
+    # Streamlit drops the state of an input it does not draw on a run (a hidden expander, the
+    # other layout's optics): store every setting again so each one always exists.
+    ss[key] = ss[key] if key in ss else default
 if "loaded" not in ss:
     ss.loaded = True
     for key, default in DEFAULTS.items():
@@ -203,7 +211,11 @@ with st.sidebar:
         centre = (ss.wl_min + ss.wl_max) / 2
         for key, lens_key in (("f1", "lens1"), ("f2", "lens2")):
             if ss[lens_key]:                         # shown as the lens's EFL at the span centre
-                ss[key] = round(float(parts.efl(ss[lens_key], centre)), 2)
+                ss[key] = round(float(parts.efl(ss[lens_key], centre, ss.lens_scale)), 2)
+        if ss.lens1 or ss.lens2:
+            st.number_input("Scale catalogue lenses ×", *LIMITS["lens_scale"], step=0.05, key="lens_scale",
+                            help="Every radius, thickness and diameter × this: the same design and "
+                                 "glasses at another focal length (a custom-made lens).")
     if czerny_turner:
         options = [None] + parts.ids("mirrors")
         label = part_label("mirrors", "Ideal mirror (set f below)")
@@ -223,6 +235,28 @@ with st.sidebar:
     c2.number_input("f2, focusing (mm)", *LIMITS["f2"], step=5.0, key="f2", disabled=fixed2,
                     help="Longer f2 spreads the spectrum more: finer resolution, longer spectrum.")
     beam_slot = st.container()   # a fibre sets the beam: shown once computed
+    st.number_input("Aperture stop Ø (mm)", *LIMITS["stop"], step=1.0, key="stop", placeholder="None",
+                    help="An iris in the collimated beam: caps the beam (and a fibre's cone) at this "
+                         "diameter. Slower optics: less aberration, less light.")
+    if has_lenses:
+        with st.expander("Field flattener & sensor placement",
+                         expanded=any(ss[k] is not None for k in ("flat_f", "tilt", "sensor_dist"))):
+            c1, c2 = st.columns(2)
+            c1.number_input("Flattener f (mm)", *LIMITS["flat_f"], step=5.0, key="flat_f", placeholder="None",
+                            help="Plano-cylindrical N-BK7 lens after F2, curved in the dispersion plane "
+                                 "only: flattens the curved focal surface along the spectrum and "
+                                 "lengthens the camera (longer spectrum). Typical: −0.9 × f2.")
+            c2.number_input("Gap after F2 (mm)", *LIMITS["flat_gap"], step=1.0, key="flat_gap",
+                            placeholder="0.8 × back focus", disabled=ss.flat_f is None,
+                            help="F2's last surface to the flattener's curved face.")
+            c1, c2 = st.columns(2)
+            c1.number_input("Sensor tilt (°)", *LIMITS["tilt"], step=0.5, key="tilt", placeholder="fitted",
+                            help="From square to F2's axis. Empty: fitted through the best foci at the "
+                                 "two ends of the span.")
+            c2.number_input("Sensor distance (mm)", *LIMITS["sensor_dist"], step=0.5, key="sensor_dist",
+                            placeholder="fitted",
+                            help="Last camera surface (flattener or F2) to the sensor centre, on F2's "
+                                 "axis. Empty: at the best focus of the span centre.")
     st.toggle("Exact mirrors (aberrations)", key="exact",
               disabled=not czerny_turner,
               help="Czerny–Turner only. Trace real spherical mirrors instead of ideal ones: "
@@ -244,6 +278,8 @@ spec = Spec(wl_min=ss.wl_min, wl_max=ss.wl_max, resolution=ss.resolution,
             beam_mm=ss.beam_mm, exact_mirrors=ss.exact, slit_um=ss.slit,
             transmissive=ss.grating_type == GRATING_TYPE_TRANSMISSIVE,
             lenses=ss.optics == "Lenses", m=DIFFRACTION_ORDER,
+            stop_mm=ss.stop, lens_scale=ss.lens_scale, flattener_f=ss.flat_f, flattener_gap=ss.flat_gap,
+            sensor_tilt_deg=ss.tilt, sensor_distance=ss.sensor_dist,
             **{key: ss[key] for key in PART_KINDS})
 recommended = recommend_groove_density(spec)
 G = recommended.G if spec.grating_used else ss.G or recommended.G
@@ -545,6 +581,14 @@ with values_tab:
         ("Optics", "Spectrum length", fmt(design.spectrum_mm, 2), "mm"),
         ("Optics", "Sensor length", fmt(spec.sensor_mm, 2), "mm"),
     ]
+    if spec.stop_mm:
+        rows.append(("Optics", "Aperture stop", f"{spec.stop_mm:g}", "mm"))
+    if not spec.czerny_turner:
+        if spec.flattened:
+            rows.append(("Optics", f"Camera EFL with the f = {spec.flattener_f:g} mm flattener",
+                         fmt(spec.camera_efl, 2), "mm"))
+        rows.append(("Optics", "Sensor tilt" + (" (set)" if spec.sensor_tilt_deg is not None else " (fitted)"),
+                     fmt(sensor_tilt(spec, design), 2), "°"))
     if spec.czerny_turner:
         rows += [("Optics", "M1 off-axis angle", fmt(design.fold1, 1), "°"),
                  ("Optics", "M2 off-axis angle (detector tilt)", fmt(design.fold2, 1), "°")]
@@ -586,7 +630,7 @@ with budget_tab:
             st.info("Pick catalogue parts (lenses or mirrors, grating, sensor, fibre or slit) to see "
                     "where the light goes. Ideal parts are lossless here.")
         else:
-            total = b["geometric"] * (b["optics"] if b["optics"] is not None else 1)
+            total = b["geometric"] * (b["optics"] if b["optics"] is not None else np.ones_like(span_wl))
             if b["sensor"] is not None and b["sensor_absolute"]:
                 total = total * b["sensor"]
             q = st.columns(3)

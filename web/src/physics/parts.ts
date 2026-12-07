@@ -18,7 +18,7 @@ export interface LensPart {
   name: string
   url: string
   surfaces: { R: number | null; t: number; glass: string | null; semi: number }[]
-  coating: string
+  coating: string | null
   source: string
 }
 export interface GratingPart {
@@ -176,8 +176,11 @@ export function curveAt(c: Curve, wl: number): number {
 }
 
 export const coatingReflectance = (id: string, wl: number) => curveAt(catalog.coatings[id], wl)
-/** Two air–glass surfaces with the lens's AR coating. */
-export const lensTransmission = (id: string, wl: number) => (1 - coatingReflectance(lens(id).coating, wl)) ** 2
+/** Two air–glass surfaces with the lens's AR coating; null when the catalogue has no curve for it. */
+export const lensTransmission = (id: string, wl: number) => {
+  const coating = lens(id).coating
+  return coating === null ? null : (1 - coatingReflectance(coating, wl)) ** 2
+}
 export const mirrorReflectance = (id: string, wl: number) => coatingReflectance(part('mirrors', id).coating, wl)
 
 const sinc = (x: number) => (x === 0 ? 1 : Math.sin(Math.PI * x) / (Math.PI * x))
@@ -227,7 +230,7 @@ export interface LightBudget {
 /** Where the light goes: spectral terms per wavelength and geometric factors (0–1). */
 export function lightBudget(spec: Spec, design: Design, wls: number[]): LightBudget {
   const element = (lensId: string | null, mirrorId: string | null) => {
-    if (lensesUsed(spec) && lensId) return wls.map((w) => lensTransmission(lensId, w))
+    if (lensesUsed(spec) && lensId) return lens(lensId).coating === null ? null : wls.map((w) => lensTransmission(lensId, w)!)
     if (mirrorsUsed(spec) && mirrorId) return wls.map((w) => mirrorReflectance(mirrorId, w))
     return null
   }

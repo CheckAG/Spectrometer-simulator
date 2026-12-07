@@ -218,12 +218,13 @@ class RealLens(OpticalObject):
     `surfaces`: in travel order, [(vertex x in the local frame, R or None, semi-
     diameter, index after it as a function of wavelength in µm)]. Light travels
     toward local +x. `aperture` is the stop used to aim ray fans (the beam), the
-    surfaces clip at their own semi-diameters.
+    surfaces clip at their own semi-diameters. `cylinder`: curved surfaces are
+    cylinders, curved in the dispersion plane (xy) and flat along z (the slit height).
     """
     type = "lens"
 
-    def __init__(self, surfaces, f, aperture, pos, theta, name=""):
-        self.surfaces, self.f = surfaces, f
+    def __init__(self, surfaces, f, aperture, pos, theta, name="", cylinder=False):
+        self.surfaces, self.f, self.cylinder = surfaces, f, cylinder
         super().__init__(aperture, pos, theta, name)
 
     def trace_local(self, q, u, lmb):
@@ -231,6 +232,7 @@ class RealLens(OpticalObject):
         q, u = q.copy(), u.copy()
         wl_um = np.asarray(lmb, dtype=float) * 1e6 * np.ones(q.shape[1])
         n1 = np.ones(q.shape[1])
+        k_dims = 2 if self.cylinder else q.shape[0]               # a cylinder ignores z
         with np.errstate(invalid="ignore", divide="ignore"):
             for xv, R, semi, n_after in self.surfaces:
                 normal = np.zeros_like(q)
@@ -241,11 +243,12 @@ class RealLens(OpticalObject):
                 else:
                     c = np.zeros((q.shape[0], 1))
                     c[0] = xv + R
-                    oc = q - c
-                    b = (oc * u).sum(0)
-                    t = -b - np.sign(R) * np.sqrt(b ** 2 - ((oc ** 2).sum(0) - R ** 2))
+                    oc, uc = (q - c)[:k_dims], u[:k_dims]
+                    a, b = (uc ** 2).sum(0), (oc * uc).sum(0)
+                    t = (-b - np.sign(R) * np.sqrt(b ** 2 - a * ((oc ** 2).sum(0) - R ** 2))) / a
                     q = q + t * u
                     normal = (q - c) / R                  # faces the incoming light
+                    normal[k_dims:] = 0.0
                 lost = ~(t > -1e-9) | ((q[1:] ** 2).sum(0) > semi ** 2 + 1e-9)
                 n2 = n_after(wl_um)
                 eta = n1 / n2

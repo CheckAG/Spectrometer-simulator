@@ -264,3 +264,77 @@ def test_catalogue_mirrors_fibre_slit_and_sensor():
         parts.disc_through_slit(105, 50, 3000))
     assert parts.disc_through_slit(100, 200, 200) == pytest.approx(1.0, abs=1e-4)
     assert parts.disc_through_slit(100, 2, 3000) == pytest.approx(2 * 2 / (np.pi * 50), rel=0.01)
+
+
+from spectrometer.layout import sensor_tilt  # noqa: E402
+
+
+def test_aperture_stop_caps_the_beam_and_the_fibre_light():
+    spec = _spec(transmissive=False, lenses=True, fiber="M28L01", stop_mm=10.0)
+    assert spec.beam_mm == 10.0
+    design = analyze(spec, 600)
+    assert any("aperture stop passes 10.0 mm" in w for w in design.warnings)
+    b = parts.light_budget(spec, design, [550])
+    assert b["geometry"]["collimator catches of the fibre cone"] == pytest.approx((10 / spec.fiber_cone_mm) ** 2)
+    assert _spec(beam_mm=8.0, stop_mm=12.0).beam_mm == 8.0           # a stop wider than the beam does nothing
+
+
+def test_cylindrical_lens_bends_only_in_the_dispersion_plane():
+    flat = parts.make_flattener(-70.0, 10.0, 15.0, np.zeros(2), 0.0, 600)
+    q = np.array([[0.0, 0.0], [5.0, 0.0], [0.0, 5.0]])               # one ray off in y, one off in z
+    u = np.array([[1.0, 1.0], [0.0, 0.0], [0.0, 0.0]])
+    _, out = flat.trace_local(q, u, 600e-9)
+    assert out[1, 0] > 0 and out[2, 0] == 0                            # diverges in y (negative lens)
+    assert out[1, 1] == 0 and out[2, 1] == pytest.approx(0, abs=1e-12)  # z: a flat plate, no bend
+
+
+# JASPER 500–1000 nm BeamFour design (JASPER_VIS_NIR_Optics_Design/500_1000nm, spots.json):
+# centroids (mm, BeamFour's sign) and RMSx (µm) at the centre field, detector 12.5 mm past the
+# flattener, tilted 6°.
+JASPER_CX = {500: 14.4562, 600: 8.5781, 700: 2.7143, 800: -2.9676, 900: -8.5040, 1000: -13.9164}
+JASPER_RMSX = {600: 70.4, 700: 17.3, 800: 47.7}
+
+
+def _jasper(**kw):
+    base = dict(wl_min=500, wl_max=1000, resolution=2, pixel_um=8, n_pixels=3648, f1=78, f2=78,
+                transmissive=False, lenses=True, included_deg=43.27, slit_um=30, sensor="TCD1304DG",
+                beam_mm=16, grating_mm=50, blaze_nm=750, lens1="AC254-045-B", lens2="AC254-045-B",
+                lens_scale=78 / 45, stop_mm=16, flattener_f=-70, flattener_gap=57.98,
+                sensor_tilt_deg=-6, sensor_distance=12.5)
+    return Spec(**{**base, **kw})
+
+
+def test_flattener_reproduces_the_jasper_beamfour_design():
+    spec = _jasper()
+    assert spec.f2 == pytest.approx(78, abs=0.2)
+    assert spec.camera_efl > spec.f2 + 10                            # negative flattener stretches the spectrum
+    design = analyze(spec, 600)
+    assert sensor_tilt(spec, design) == pytest.approx(-6)
+    wls = list(JASPER_CX)
+    spots = spot_analysis(spec, design, wls, exact=True, rings=7)
+    x = np.array([s["centroid_mm"] for s in spots])
+    b4 = np.array(list(JASPER_CX.values()))
+    # Same spectrum on the sensor: every wavelength within 0.05 mm of BeamFour, relative to 700 nm.
+    assert np.abs(-(x - x[2]) - (b4 - b4[2])).max() < 0.05
+    for s in spots:
+        if s["wl"] in JASPER_RMSX:
+            assert s["rms_x"] == pytest.approx(JASPER_RMSX[s["wl"]], rel=0.15), s["wl"]
+    # Without the flattener the same optics blur ~4× more at the band ends.
+    plain = _jasper(flattener_f=None, sensor_tilt_deg=None, sensor_distance=None)
+    ends = spot_analysis(plain, analyze(plain, 600), [600, 1000], exact=True, clip_height=False)
+    assert min(s["rms_x"] for s in ends) > 90
+
+
+def test_set_sensor_distance_and_tilt_move_the_sensor():
+    spec = _jasper()
+    design = analyze(spec, 600)
+    fitted = replace(spec, sensor_tilt_deg=None, sensor_distance=None)
+    comps, _ = build_components(fitted, analyze(fitted, 600), exact=True)
+    flat, sensor = comps[3], comps[-1]
+    fitted_distance = (flat.H @ np.r_[sensor.pos, 1.0])[0] - flat.surfaces[-1][0]
+    assert 12 < fitted_distance < 14.5                               # near BeamFour's 12.5 mm
+    comps, _ = build_components(replace(spec, sensor_distance=20.0), design, exact=True)
+    assert (comps[3].H @ np.r_[comps[-1].pos, 1.0])[0] - comps[3].surfaces[-1][0] == pytest.approx(20.0)
+    # A set distance alone keeps the fitted tilt.
+    assert sensor_tilt(replace(spec, sensor_tilt_deg=None), design) == pytest.approx(
+        sensor_tilt(fitted, analyze(fitted, 600)))

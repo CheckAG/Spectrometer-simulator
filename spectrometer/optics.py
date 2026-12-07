@@ -143,18 +143,29 @@ class Spec:
     slit_part: str | None = None  # → slit width (height for the light budget)
     fiber: str | None = None      # → slit (its core, unless a slit is set) and beam size (its NA)
     trace: bool = True            # False: skip ray tracing (analytic searches)
+    lens_scale: float = 1.0       # catalogue lenses scaled to another focal length (same glasses)
+    stop_mm: float | None = None  # aperture stop in the collimated beam; caps the beam diameter
+    # Lens layouts only (transmissive, or reflective with lenses):
+    flattener_f: float | None = None    # plano-cylindrical N-BK7 field flattener after F2, mm (< 0)
+    flattener_gap: float | None = None  # F2 back vertex → flattener, mm; None → 0.8 × F2 back focus
+    sensor_tilt_deg: float | None = None  # sensor tilt from square to the F2 axis; None → fitted
+    sensor_distance: float | None = None  # last camera surface → sensor centre on F2's axis, mm; None → fitted
 
     def __post_init__(self):
-        if not any((self.lens1, self.lens2, self.mirror1, self.mirror2, self.grating_part,
-                    self.sensor, self.slit_part, self.fiber)):
-            return
+        if any((self.lens1, self.lens2, self.mirror1, self.mirror2, self.grating_part,
+                self.sensor, self.slit_part, self.fiber)):
+            self._apply_parts()
+        if self.stop_mm:
+            self.beam_mm = min(self.beam_mm, self.stop_mm)
+
+    def _apply_parts(self):
         from . import parts
         # A catalogue lens or mirror fixes its focal length (lens: paraxial EFL at the span centre).
         if self.lenses_used:
             if self.lens1:
-                self.f1 = float(parts.efl(self.lens1, self.wl_center))
+                self.f1 = float(parts.efl(self.lens1, self.wl_center, self.lens_scale))
             if self.lens2:
-                self.f2 = float(parts.efl(self.lens2, self.wl_center))
+                self.f2 = float(parts.efl(self.lens2, self.wl_center, self.lens_scale))
         if self.mirrors_used:
             if self.mirror1:
                 self.f1 = parts.part("mirrors", self.mirror1)["f"]
@@ -200,7 +211,7 @@ class Spec:
         """Clear aperture (mm) of a catalogue collimator, None for an ideal one."""
         from . import parts
         if self.lenses_used and self.lens1:
-            return 2 * min(s["semi"] for s in parts.lens(self.lens1)["surfaces"])
+            return 2 * self.lens_scale * min(s["semi"] for s in parts.lens(self.lens1)["surfaces"])
         if self.mirrors_used and self.mirror1:
             return 0.9 * parts.part("mirrors", self.mirror1)["diameter"]     # clear aperture > 90 %
         return None
@@ -210,7 +221,7 @@ class Spec:
         """Clear aperture (mm) of a catalogue focusing lens or mirror, None for an ideal one."""
         from . import parts
         if self.lenses_used and self.lens2:
-            return 2 * min(s["semi"] for s in parts.lens(self.lens2)["surfaces"])
+            return 2 * self.lens_scale * min(s["semi"] for s in parts.lens(self.lens2)["surfaces"])
         if self.mirrors_used and self.mirror2:
             return 0.9 * parts.part("mirrors", self.mirror2)["diameter"]
         return None
@@ -221,9 +232,50 @@ class Spec:
         return (self.transmissive or self.lenses) and bool(self.lens1 or self.lens2)
 
     @property
+    def flattened(self):
+        """A field flattener sits in the camera arm (lens layouts only)."""
+        return bool(self.flattener_f) and not self.czerny_turner
+
+    @property
+    def camera_back_focus(self):
+        """F2's back vertex → its focus at the span centre (mm); f2 for an ideal lens."""
+        if self.lenses_used and self.lens2:
+            from .parts import paraxial
+            return float(paraxial(self.lens2, self.wl_center, scale=self.lens_scale)[2])
+        return self.f2
+
+    @property
+    def flattener_gap_mm(self):
+        # ponytail: 0.8 × back focus is a heuristic default (JASPER uses 0.82); set flattener_gap to place it.
+        return self.flattener_gap if self.flattener_gap is not None else 0.8 * self.camera_back_focus
+
+    @property
+    def camera_efl(self):
+        """
+        Focal length that sets the dispersion at the sensor: f2, or with a field
+        flattener the paraxial EFL of F2 + gap + flattener at the span centre
+        (a negative flattener lengthens it, which stretches the spectrum).
+        """
+        if not self.flattened:
+            return self.f2
+        from .parts import paraxial, flattener_prescription
+        if self.lenses_used and self.lens2:
+            efl, ffd, bfd, _ = paraxial(self.lens2, self.wl_center, scale=self.lens_scale)
+            A, D = bfd / efl, ffd / efl
+            M = np.array([[A, (A * D - 1) / (-1 / efl)], [-1 / efl, D]])
+        else:
+            M = np.array([[1.0, 0.0], [-1 / self.f2, 1.0]])
+        R, t, n = flattener_prescription(self.flattener_f, self.wl_center)
+        M = np.array([[1, self.flattener_gap_mm], [0, 1]]) @ M
+        M = np.array([[1, 0], [-(n - 1) / R, 1]]) @ M
+        M = np.array([[1, t / n], [0, 1]]) @ M          # plano back face: no power
+        return float(-1 / M[1, 0])
+
+    @property
     def traced(self):
         """Real optics whose aberrations are traced into the resolution."""
-        return self.trace and ((self.exact_mirrors and self.czerny_turner) or self.lenses_used)
+        return self.trace and ((self.exact_mirrors and self.czerny_turner) or self.lenses_used
+                               or self.flattened)
 
     @property
     def czerny_turner(self):
@@ -352,11 +404,12 @@ def analyze(spec: Spec, G: int, fixes: bool = True) -> Design:
     # Detector on the focal plane, which is tilted by fold2 to the chief ray in
     # a Czerny–Turner: x(λ) = f2·[tan(Δβ − fold2) + tan(fold2)]. The tilt
     # stretches everything at the detector by 1/cos²(fold2).
+    # ponytail: a set sensor_tilt_deg is traced only; the analytic mapping keeps a square sensor.
     t2 = np.radians(fold2)
     d_beta = np.radians([beta_min - beta_c, beta_max - beta_c])
-    x_min, x_max = f2 * (np.tan(d_beta - t2) + np.tan(t2))
+    x_min, x_max = spec.camera_efl * (np.tan(d_beta - t2) + np.tan(t2))
     spectrum_mm = float(abs(x_max - x_min))
-    f2_eff = f2 / np.cos(t2) ** 2
+    f2_eff = spec.camera_efl / np.cos(t2) ** 2
 
     D = angular_dispersion(G, beta_c, m)
     rld = 1.0 / (f2_eff * D)
@@ -542,11 +595,13 @@ def analyze(spec: Spec, G: int, fixes: bool = True) -> Design:
                 f"{spec.focuser_aperture:.1f} mm but the beam across the span needs {need2:.1f} mm: the "
                 f"ends of the spectrum are vignetted. A narrower beam, a shorter span or a larger "
                 f"optic avoids it.", "f2"))
-    if spec.fiber and spec.collimator_aperture and spec.fiber_cone_mm > spec.collimator_aperture:
-        lost = 1 - (spec.collimator_aperture / spec.fiber_cone_mm) ** 2
+    if spec.fiber and spec.fiber_cone_mm > spec.beam_mm + 1e-9:
+        lost = 1 - (spec.beam_mm / spec.fiber_cone_mm) ** 2
+        by_stop = spec.stop_mm and spec.beam_mm == spec.stop_mm
+        passes = "but the aperture stop passes" if by_stop else "which clears"
         warnings.append(Issue(
-            f"The fibre's NA fills {spec.fiber_cone_mm:.1f} mm at the collimator, which clears "
-            f"{spec.collimator_aperture:.1f} mm: about {lost:.0%} of the light misses it. A shorter "
+            f"The fibre's NA fills {spec.fiber_cone_mm:.1f} mm at the collimator, {passes} "
+            f"{spec.beam_mm:.1f} mm: about {lost:.0%} of the light misses it. A shorter "
             f"f1 or a lower-NA fibre avoids the loss.", "f2"))
     if 2 * spec.wl_min < spec.wl_max:
         warnings.append(Issue(f"Second order of {spec.wl_min:g} nm lands on {2 * spec.wl_min:g} nm; "
@@ -615,7 +670,7 @@ def sensor_position(spec: Spec, design: Design, wl_nm):
     """
     beta = diffraction_angle(wl_nm, design.G, design.alpha, spec.m)
     t2 = np.radians(design.fold2)
-    return spec.f2 * (np.tan(np.radians(beta - design.beta_center) - t2) + np.tan(t2))
+    return spec.camera_efl * (np.tan(np.radians(beta - design.beta_center) - t2) + np.tan(t2))
 
 
 def detector_signal(spec: Spec, design: Design, lines_nm, weights=None):
@@ -666,14 +721,14 @@ def resolution_across(spec: Spec, design: Design, wl_nm, aberration_nm=None):
     beta = diffraction_angle(wl, design.G, design.alpha, spec.m)
     t2 = np.radians(design.fold2)
     with np.errstate(invalid="ignore", divide="ignore"):
-        dx_dl = (spec.f2 / np.cos(np.radians(beta - design.beta_center) - t2) ** 2
+        dx_dl = (spec.camera_efl / np.cos(np.radians(beta - design.beta_center) - t2) ** 2
                  * angular_dispersion(design.G, beta, spec.m))
         rld = 1 / dx_dl
     pitch = spec.pixel_um * UM_TO_MM
     # Constant bandpass, from the sized/limited image at the centre wavelength.
     slit = np.full_like(wl, design.resolution_image)
     if spec.slit_um:
-        mag = ((spec.f2 / np.cos(t2) ** 2) / spec.f1 * np.cos(np.radians(design.alpha))
+        mag = ((spec.camera_efl / np.cos(t2) ** 2) / spec.f1 * np.cos(np.radians(design.alpha))
                / np.cos(np.radians(design.beta_center)))
         bandpass = design.rld * design.slit_um * UM_TO_MM * mag
         slit = np.maximum(bandpass, 2 * pitch * rld)
