@@ -5,7 +5,7 @@ import warnings
 import numpy as np
 
 from .tracer import (Lens, SphericalMirror, ExactSphericalMirror, Grating, Sensor,
-                     fan_rays, propagate_rays, propagate_3d)
+                     fan_rays, propagate_rays, propagate_3d, angle_wrap)
 from .config import N_RAYS, N_SOURCE_POINTS
 from .optics import Spec, Design, diffraction_angle
 from . import parts
@@ -45,7 +45,7 @@ def build_components(spec: Spec, design: Design, m=None, exact=False):
         """Ideal lens, or the catalogue lens standing in for it (parts.make_lens)."""
         if part_id:
             return parts.make_lens(part_id, pos, theta, f, aperture, role, spec.wl_center,
-                                   name=f"{name} · {part_id}")
+                                   name=f"{name} · {part_id}", scale=spec.lens_scale)
         return Lens(f=f, aperture=aperture, pos=pos, theta=theta, name=name)
 
     if spec.transmissive:
@@ -128,7 +128,13 @@ def build_components(spec: Spec, design: Design, m=None, exact=False):
         components = [m1, grating, m2,
                       Sensor(aperture=spec.sensor_mm, pos=sensor_pos, theta=sensor_theta)]
 
-    if spec.lenses_used:
+    if spec.flattened:
+        # Field flattener between F2 and the sensor, in F2's frame (light along local +x).
+        cam = components[2]
+        x_front = spec.f2 - spec.camera_back_focus + spec.flattener_gap_mm
+        components.insert(3, parts.make_flattener(spec.flattener_f, x_front, cam.aperture / 2,
+                                                  cam.pos, cam.theta, spec.wl_center))
+    if spec.lenses_used or spec.flattened:
         # Real lenses: sensor through the traced best foci of the span ends, centred on the
         # centre focus (colour focus shift and field curvature move them off the ideal plane).
         design_order = list(components)
@@ -140,6 +146,20 @@ def build_components(spec: Spec, design: Design, m=None, exact=False):
             along = foci[2] - foci[0]
             components[-1] = Sensor(aperture=spec.sensor_mm, pos=foci[1],
                                     theta=np.pi / 2 - np.arctan2(along[1], along[0]))
+    if not spec.czerny_turner and (spec.sensor_tilt_deg is not None or spec.sensor_distance is not None):
+        # Set by hand: centre on F2's axis `sensor_distance` past the last camera surface
+        # (flattener's plano face, F2's back vertex, or an ideal F2 itself), and/or
+        # turned about its centre from square to F2's axis (F2's theta).
+        sensor, cam = components[-1], components[2]
+        pos = sensor.pos
+        if spec.sensor_distance is not None:
+            last = (components[3].surfaces[-1][0] if spec.flattened
+                    else spec.f2 - spec.camera_back_focus)
+            gx, gy = cam.to_global(np.array([last + spec.sensor_distance]), np.array([0.0]))
+            pos = np.array([gx[0], gy[0]])
+        tilt = (np.radians(spec.sensor_tilt_deg) if spec.sensor_tilt_deg is not None
+                else angle_wrap(sensor.theta - cam.theta))
+        components[-1] = Sensor(aperture=sensor.aperture, pos=pos, theta=cam.theta + tilt)
     if spec.pixel_height_um:
         components[-1].height = spec.pixel_height_um * 1e-3
 
@@ -148,6 +168,12 @@ def build_components(spec: Spec, design: Design, m=None, exact=False):
     across = _unit(slit_dir + np.pi / 2)
     slit = slit_pos[:, None] + across[:, None] * np.linspace(half_slit, -half_slit, N_SOURCE_POINTS)
     return components, slit
+
+
+def sensor_tilt(spec: Spec, design: Design):
+    """Sensor tilt (deg) from square to F2's axis in a lens layout, as built (fitted or set)."""
+    components, _ = build_components(spec, design, exact=True)
+    return float(np.degrees(angle_wrap(components[-1].theta - components[2].theta)))
 
 
 def _best_focus(components, point, wl_nm, n_rays=101):
@@ -173,7 +199,7 @@ def aberration_blur(spec: Spec, design: Design, n_wl=9, n_rays=201):
     Returns (wavelengths_nm, blur_nm); zeros for ideal optics.
     """
     wls = np.linspace(spec.wl_min, spec.wl_max, n_wl)
-    if not (spec.czerny_turner or spec.lenses_used):     # ideal lenses only
+    if not (spec.czerny_turner or spec.lenses_used or spec.flattened):     # ideal lenses only
         return wls, np.zeros(n_wl)
     components, slit = build_components(spec, design, exact=True)
     rays = fan_rays(slit.mean(axis=1)[:, None], components[0], n_rays)

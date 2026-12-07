@@ -30,7 +30,13 @@
     "sensor": null,
     "slit_part": null,
     "fiber": null,
-    "trace": true
+    "trace": true,
+    "lens_scale": 1.0,
+    "stop_mm": null,
+    "flattener_f": null,
+    "flattener_gap": null,
+    "sensor_tilt_deg": null,
+    "sensor_distance": null
    },
    "G": 300,
    "recommended": 300,
@@ -351,7 +357,13 @@
     "sensor": null,
     "slit_part": null,
     "fiber": null,
-    "trace": true
+    "trace": true,
+    "lens_scale": 1.0,
+    "stop_mm": null,
+    "flattener_f": null,
+    "flattener_gap": null,
+    "sensor_tilt_deg": null,
+    "sensor_distance": null
    },
    "G": 300,
    "recommended": 300,
@@ -686,7 +698,13 @@
     "sensor": null,
     "slit_part": null,
     "fiber": null,
-    "trace": true
+    "trace": true,
+    "lens_scale": 1.0,
+    "stop_mm": null,
+    "flattener_f": null,
+    "flattener_gap": null,
+    "sensor_tilt_deg": null,
+    "sensor_distance": null
    },
    "G": 300,
    "recommended": 300,
@@ -1052,7 +1070,13 @@
     "sensor": null,
     "slit_part": null,
     "fiber": null,
-    "trace": true
+    "trace": true,
+    "lens_scale": 1.0,
+    "stop_mm": null,
+    "flattener_f": null,
+    "flattener_gap": null,
+    "sensor_tilt_deg": null,
+    "sensor_distance": null
    },
    "G": 300,
    "recommended": 300,
@@ -1421,7 +1445,13 @@
     "sensor": null,
     "slit_part": null,
     "fiber": null,
-    "trace": true
+    "trace": true,
+    "lens_scale": 1.0,
+    "stop_mm": null,
+    "flattener_f": null,
+    "flattener_gap": null,
+    "sensor_tilt_deg": null,
+    "sensor_distance": null
    },
    "G": 300,
    "recommended": 300,
@@ -1759,7 +1789,13 @@
     "sensor": null,
     "slit_part": null,
     "fiber": null,
-    "trace": true
+    "trace": true,
+    "lens_scale": 1.0,
+    "stop_mm": null,
+    "flattener_f": null,
+    "flattener_gap": null,
+    "sensor_tilt_deg": null,
+    "sensor_distance": null
    },
    "G": 300,
    "recommended": 300,
@@ -2111,7 +2147,13 @@
     "sensor": null,
     "slit_part": null,
     "fiber": null,
-    "trace": true
+    "trace": true,
+    "lens_scale": 1.0,
+    "stop_mm": null,
+    "flattener_f": null,
+    "flattener_gap": null,
+    "sensor_tilt_deg": null,
+    "sensor_distance": null
    },
    "G": 600,
    "recommended": 300,
@@ -2422,7 +2464,13 @@
     "sensor": null,
     "slit_part": null,
     "fiber": null,
-    "trace": true
+    "trace": true,
+    "lens_scale": 1.0,
+    "stop_mm": null,
+    "flattener_f": null,
+    "flattener_gap": null,
+    "sensor_tilt_deg": null,
+    "sensor_distance": null
    },
    "G": 300,
    "recommended": 600,
@@ -2765,7 +2813,13 @@
     "sensor": null,
     "slit_part": null,
     "fiber": null,
-    "trace": true
+    "trace": true,
+    "lens_scale": 1.0,
+    "stop_mm": null,
+    "flattener_f": null,
+    "flattener_gap": null,
+    "sensor_tilt_deg": null,
+    "sensor_distance": null
    },
    "G": 300,
    "recommended": 300,
@@ -3106,7 +3160,13 @@
     "sensor": null,
     "slit_part": null,
     "fiber": null,
-    "trace": true
+    "trace": true,
+    "lens_scale": 1.0,
+    "stop_mm": null,
+    "flattener_f": null,
+    "flattener_gap": null,
+    "sensor_tilt_deg": null,
+    "sensor_distance": null
    },
    "G": 300,
    "recommended": 300,
@@ -3451,7 +3511,13 @@
     "sensor": null,
     "slit_part": null,
     "fiber": null,
-    "trace": true
+    "trace": true,
+    "lens_scale": 1.0,
+    "stop_mm": null,
+    "flattener_f": null,
+    "flattener_gap": null,
+    "sensor_tilt_deg": null,
+    "sensor_distance": null
    },
    "G": 300,
    "recommended": 300,
@@ -3782,7 +3848,13 @@
     "sensor": null,
     "slit_part": null,
     "fiber": null,
-    "trace": true
+    "trace": true,
+    "lens_scale": 1.0,
+    "stop_mm": null,
+    "flattener_f": null,
+    "flattener_gap": null,
+    "sensor_tilt_deg": null,
+    "sensor_distance": null
    },
    "G": 2400,
    "recommended": 300,
@@ -3945,7 +4017,13 @@
     "sensor": null,
     "slit_part": null,
     "fiber": null,
-    "trace": true
+    "trace": true,
+    "lens_scale": 1.0,
+    "stop_mm": null,
+    "flattener_f": null,
+    "flattener_gap": null,
+    "sensor_tilt_deg": null,
+    "sensor_distance": null
    },
    "G": 600,
    "recommended": 600,
@@ -4266,7 +4344,13 @@
     "sensor": null,
     "slit_part": null,
     "fiber": null,
-    "trace": true
+    "trace": true,
+    "lens_scale": 1.0,
+    "stop_mm": null,
+    "flattener_f": null,
+    "flattener_gap": null,
+    "sensor_tilt_deg": null,
+    "sensor_distance": null
    },
    "G": 300,
    "recommended": 300,
@@ -4565,7 +4649,13 @@
     "sensor": null,
     "slit_part": null,
     "fiber": null,
-    "trace": true
+    "trace": true,
+    "lens_scale": 1.0,
+    "stop_mm": null,
+    "flattener_f": null,
+    "flattener_gap": null,
+    "sensor_tilt_deg": null,
+    "sensor_distance": null
    },
    "G": 300,
    "recommended": 300,
@@ -4896,7 +4986,13 @@
     "sensor": null,
     "slit_part": null,
     "fiber": null,
-    "trace": true
+    "trace": true,
+    "lens_scale": 1.0,
+    "stop_mm": null,
+    "flattener_f": null,
+    "flattener_gap": null,
+    "sensor_tilt_deg": null,
+    "sensor_distance": null
    },
    "G": 300,
    "recommended": 600,
@@ -5230,7 +5326,13 @@
     "sensor": null,
     "slit_part": null,
     "fiber": null,
-    "trace": true
+    "trace": true,
+    "lens_scale": 1.0,
+    "stop_mm": null,
+    "flattener_f": null,
+    "flattener_gap": null,
+    "sensor_tilt_deg": null,
+    "sensor_distance": null
    },
    "G": 300,
    "recommended": 300,
@@ -5551,7 +5653,13 @@
     "sensor": null,
     "slit_part": null,
     "fiber": null,
-    "trace": true
+    "trace": true,
+    "lens_scale": 1.0,
+    "stop_mm": null,
+    "flattener_f": null,
+    "flattener_gap": null,
+    "sensor_tilt_deg": null,
+    "sensor_distance": null
    },
    "G": 300,
    "recommended": 300,
@@ -5572,9 +5680,9 @@
     "fold2": 0.0,
     "resolution_image": 0.498272818989,
     "resolution_grating": 0.18270836184,
-    "resolution": 1.03881161666,
+    "resolution": 1.03881161667,
     "mirrors_clear": true,
-    "resolution_aberration": 0.893012557175,
+    "resolution_aberration": 0.893012557187,
     "aberration_wl": [
      400.0,
      437.5,
@@ -5587,15 +5695,15 @@
      700.0
     ],
     "aberration_nm": [
-     0.814009574381,
-     0.396531133818,
-     0.581903585236,
-     0.413148378933,
-     0.285013533873,
-     0.457584567465,
-     0.683706394688,
-     0.839272195765,
-     0.893012557175
+     0.814009574386,
+     0.396531133812,
+     0.581903585229,
+     0.413148378927,
+     0.285013533874,
+     0.457584567473,
+     0.683706394698,
+     0.839272195776,
+     0.893012557187
     ]
    },
    "warnings": [
@@ -5684,10 +5792,10 @@
      0.0,
      0.0,
      0.0,
-     5.36545588828e-05,
+     5.3654558893e-05,
      0.0
     ],
-    "dip_577": 0.00245419100393
+    "dip_577": 0.00245419100409
    },
    "trace": {
     "wavelengths": [
@@ -5701,7 +5809,7 @@
      "mean": [
       -4.51743294958,
       -2.25540354345,
-      -4.34648704228e-07,
+      -4.34648701919e-07,
       2.25971401086,
       4.51871355409
      ],
@@ -5728,18 +5836,18 @@
      0.232537915069
     ],
     "aberration": [
-     0.814009574381,
-     0.581903585236,
-     0.285013533873,
-     0.683706394688,
-     0.893012557175
+     0.814009574386,
+     0.581903585229,
+     0.285013533874,
+     0.683706394698,
+     0.893012557187
     ],
     "total": [
-     0.963609966275,
-     0.782167757065,
+     0.963609966279,
+     0.78216775706,
      0.602404234813,
-     0.871112853712,
-     1.04872356289
+     0.871112853719,
+     1.0487235629
     ],
     "rld": [
      33.2407103831,
@@ -5761,46 +5869,46 @@
       "wl": 400.0,
       "n": 127,
       "n_rays": 127,
-      "rms_x": 9.65135519482,
+      "rms_x": 9.65135519489,
       "rms_y": 13.7276706316,
-      "rms_r": 16.7808700032,
-      "geo": 25.4496476419,
+      "rms_r": 16.7808700033,
+      "geo": 25.449647642,
       "airy": 4.86700940699,
-      "aberration_nm": 0.754701862649,
+      "aberration_nm": 0.754701862654,
       "centroid_mm": -4.51746882093,
       "z_mm": 0.0,
-      "defocus_mm": -0.35663406494,
-      "defocus_blur_um": 35.7585961187
+      "defocus_mm": -0.356634064943,
+      "defocus_blur_um": 35.758596119
      },
      {
       "wl": 550.0,
       "n": 127,
       "n_rays": 127,
-      "rms_x": 3.77666402608,
-      "rms_y": 3.7754485,
-      "rms_r": 5.34015004864,
-      "geo": 8.83639712199,
+      "rms_x": 3.77666402603,
+      "rms_y": 3.77544849994,
+      "rms_r": 5.34015004857,
+      "geo": 8.83639712179,
       "airy": 6.71030586908,
-      "aberration_nm": 0.295283333081,
-      "centroid_mm": -1.2071526665e-06,
+      "aberration_nm": 0.295283333077,
+      "centroid_mm": -1.20715266139e-06,
       "z_mm": 0.0,
       "defocus_mm": 0.0,
-      "defocus_blur_um": 5.68408278248e-12
+      "defocus_blur_um": 0.0
      },
      {
       "wl": 700.0,
       "n": 127,
       "n_rays": 127,
-      "rms_x": 8.27216752351,
-      "rms_y": 13.7534990855,
-      "rms_r": 16.0495324739,
-      "geo": 22.5275631727,
+      "rms_x": 8.27216752364,
+      "rms_y": 13.7534990857,
+      "rms_r": 16.0495324741,
+      "geo": 22.5275631729,
       "airy": 8.58131142025,
-      "aberration_nm": 0.646685869396,
+      "aberration_nm": 0.646685869407,
       "centroid_mm": 4.51864272179,
       "z_mm": 0.0,
-      "defocus_mm": -0.35663406494,
-      "defocus_blur_um": 35.4917187529
+      "defocus_mm": -0.356634064943,
+      "defocus_blur_um": 35.4917187532
      }
     ]
    },
@@ -5811,46 +5919,46 @@
       "wl": 400.0,
       "n": 127,
       "n_rays": 127,
-      "rms_x": 7.63286309534,
-      "rms_y": 9.14485288531,
-      "rms_r": 11.9117141221,
-      "geo": 19.8893666368,
+      "rms_x": 7.6328630954,
+      "rms_y": 9.14485288537,
+      "rms_r": 11.9117141222,
+      "geo": 19.8893666369,
       "airy": 4.86700940699,
-      "aberration_nm": 0.597201760175,
+      "aberration_nm": 0.59720176018,
       "centroid_mm": -4.51161522369,
       "z_mm": -1.99876940135,
-      "defocus_mm": -0.35663406494,
-      "defocus_blur_um": 35.7585961187
+      "defocus_mm": -0.356634064943,
+      "defocus_blur_um": 35.758596119
      },
      {
       "wl": 550.0,
       "n": 127,
       "n_rays": 127,
-      "rms_x": 5.60553948001,
-      "rms_y": 8.36297969709,
-      "rms_r": 10.0678449668,
-      "geo": 19.5320128664,
+      "rms_x": 5.60553947992,
+      "rms_y": 8.36297969699,
+      "rms_r": 10.0678449667,
+      "geo": 19.5320128662,
       "airy": 6.71030586908,
-      "aberration_nm": 0.438554875053,
+      "aberration_nm": 0.438554875046,
       "centroid_mm": 0.00328923278797,
       "z_mm": -1.99478345578,
       "defocus_mm": 0.0,
-      "defocus_blur_um": 5.68408278248e-12
+      "defocus_blur_um": 0.0
      },
      {
       "wl": 700.0,
       "n": 127,
       "n_rays": 127,
-      "rms_x": 6.68392986445,
-      "rms_y": 8.62109289072,
-      "rms_r": 10.9086278268,
-      "geo": 17.2820628874,
+      "rms_x": 6.68392986455,
+      "rms_y": 8.62109289085,
+      "rms_r": 10.9086278269,
+      "geo": 17.2820628875,
       "airy": 8.58131142025,
-      "aberration_nm": 0.522891201746,
+      "aberration_nm": 0.522891201754,
       "centroid_mm": 4.51875672724,
       "z_mm": -1.9933831447,
-      "defocus_mm": -0.35663406494,
-      "defocus_blur_um": 35.4917187529
+      "defocus_mm": -0.356634064943,
+      "defocus_blur_um": 35.4917187532
      }
     ],
     "clipped_n": [
@@ -5914,7 +6022,13 @@
     "sensor": "S15796-2048",
     "slit_part": "S20R",
     "fiber": null,
-    "trace": true
+    "trace": true,
+    "lens_scale": 1.0,
+    "stop_mm": null,
+    "flattener_f": null,
+    "flattener_gap": null,
+    "sensor_tilt_deg": null,
+    "sensor_distance": null
    },
    "G": 300,
    "recommended": 300,
@@ -5935,9 +6049,9 @@
     "fold2": 0.0,
     "resolution_image": 1.22697292498,
     "resolution_grating": 0.153514003389,
-    "resolution": 1.42622417366,
+    "resolution": 1.42622417367,
     "mirrors_clear": true,
-    "resolution_aberration": 0.710694227975,
+    "resolution_aberration": 0.710694227979,
     "aberration_wl": [
      450.0,
      487.5,
@@ -5950,15 +6064,15 @@
      750.0
     ],
     "aberration_nm": [
-     0.449498799479,
-     0.677494189605,
-     0.595690114554,
-     0.495541440788,
+     0.449498799485,
+     0.677494189611,
+     0.59569011456,
+     0.495541440791,
      0.496094340786,
-     0.54142553766,
-     0.560789160687,
-     0.575328388535,
-     0.710694227975
+     0.541425537659,
+     0.560789160685,
+     0.575328388536,
+     0.710694227979
     ]
    },
    "warnings": [],
@@ -6019,7 +6133,7 @@
      0.0,
      0.0,
      0.0,
-     1.31994713522e-12,
+     1.3199471353e-12,
      0.0,
      0.0,
      0.0,
@@ -6030,7 +6144,7 @@
      0.0,
      0.0,
      0.0,
-     1.01853311297e-11,
+     1.01853311298e-11,
      0.0,
      0.0,
      0.0,
@@ -6054,7 +6168,7 @@
      "mean": [
       -4.63125629486,
       -2.31137481255,
-      3.98979068446e-06,
+      3.98979068108e-06,
       2.30253698017,
       4.58927145143
      ],
@@ -6081,18 +6195,18 @@
      0.191892504236
     ],
     "aberration": [
-     0.449498799479,
-     0.595690114554,
+     0.449498799485,
+     0.59569011456,
      0.496094340786,
-     0.560789160687,
-     0.710694227975
+     0.560789160685,
+     0.710694227979
     ],
     "total": [
-     1.31178043639,
-     1.3705299743,
+     1.3117804364,
+     1.37052997431,
      1.33234331267,
      1.36006376882,
-     1.43086392696
+     1.43086392697
     ],
     "rld": [
      32.1543485111,
@@ -6114,28 +6228,28 @@
       "wl": 450.0,
       "n": 127,
       "n_rays": 127,
-      "rms_x": 6.64615240982,
-      "rms_y": 3.60417567382,
-      "rms_r": 7.56051745202,
-      "geo": 16.5914664383,
+      "rms_x": 6.6461524099,
+      "rms_y": 3.60417567388,
+      "rms_r": 7.56051745212,
+      "geo": 16.5914664384,
       "airy": 4.35912616346,
-      "aberration_nm": 0.506936798215,
+      "aberration_nm": 0.506936798222,
       "centroid_mm": -4.63124514743,
       "z_mm": 0.0,
-      "defocus_mm": -0.144382471497,
-      "defocus_blur_um": 18.1839143626
+      "defocus_mm": -0.144382471502,
+      "defocus_blur_um": 18.1839143631
      },
      {
       "wl": 600.0,
       "n": 127,
       "n_rays": 127,
-      "rms_x": 6.62798542973,
-      "rms_y": 7.86487008052,
-      "rms_r": 10.2852502274,
-      "geo": 19.0116575369,
+      "rms_x": 6.62798542978,
+      "rms_y": 7.86487008057,
+      "rms_r": 10.2852502275,
+      "geo": 19.011657537,
       "airy": 5.74839485521,
-      "aberration_nm": 0.507855505564,
-      "centroid_mm": 9.37390775511e-06,
+      "aberration_nm": 0.507855505567,
+      "centroid_mm": 9.37390775813e-06,
       "z_mm": 0.0,
       "defocus_mm": 0.0,
       "defocus_blur_um": 0.0
@@ -6144,16 +6258,16 @@
       "wl": 750.0,
       "n": 127,
       "n_rays": 127,
-      "rms_x": 11.1715570323,
-      "rms_y": 7.28160516161,
+      "rms_x": 11.1715570324,
+      "rms_y": 7.28160516162,
       "rms_r": 13.3351213064,
-      "geo": 29.9009882508,
+      "geo": 29.900988251,
       "airy": 7.12312331881,
-      "aberration_nm": 0.859916830216,
+      "aberration_nm": 0.859916830222,
       "centroid_mm": 4.58923519551,
       "z_mm": 0.0,
-      "defocus_mm": -0.144382471497,
-      "defocus_blur_um": 18.5466340406
+      "defocus_mm": -0.144382471502,
+      "defocus_blur_um": 18.5466340412
      }
     ]
    },
@@ -6164,27 +6278,27 @@
       "wl": 450.0,
       "n": 127,
       "n_rays": 127,
-      "rms_x": 9.56289140181,
-      "rms_y": 9.32672471705,
-      "rms_r": 13.3580195355,
-      "geo": 25.8704445381,
+      "rms_x": 9.56289140189,
+      "rms_y": 9.32672471713,
+      "rms_r": 13.3580195356,
+      "geo": 25.8704445383,
       "airy": 4.35912616346,
-      "aberration_nm": 0.729851617823,
+      "aberration_nm": 0.729851617829,
       "centroid_mm": -4.62476460972,
       "z_mm": -1.9971673722,
-      "defocus_mm": -0.144382471497,
-      "defocus_blur_um": 18.1839143626
+      "defocus_mm": -0.144382471502,
+      "defocus_blur_um": 18.1839143631
      },
      {
       "wl": 600.0,
       "n": 127,
       "n_rays": 127,
-      "rms_x": 8.67805501821,
+      "rms_x": 8.67805501827,
       "rms_y": 13.4735698205,
-      "rms_r": 16.0264070398,
-      "geo": 33.9400091086,
+      "rms_r": 16.0264070399,
+      "geo": 33.9400091087,
       "airy": 5.74839485521,
-      "aberration_nm": 0.665375128652,
+      "aberration_nm": 0.665375128657,
       "centroid_mm": 0.0036986356801,
       "z_mm": -1.99853740919,
       "defocus_mm": 0.0,
@@ -6194,16 +6308,16 @@
       "wl": 750.0,
       "n": 127,
       "n_rays": 127,
-      "rms_x": 14.2618053874,
-      "rms_y": 11.7013047053,
-      "rms_r": 18.4477539206,
-      "geo": 40.2493661545,
+      "rms_x": 14.2618053875,
+      "rms_y": 11.7013047054,
+      "rms_r": 18.4477539207,
+      "geo": 40.2493661546,
       "airy": 7.12312331881,
       "aberration_nm": 1.09856744405,
       "centroid_mm": 4.58965535632,
       "z_mm": -1.993467758,
-      "defocus_mm": -0.144382471497,
-      "defocus_blur_um": 18.5466340406
+      "defocus_mm": -0.144382471502,
+      "defocus_blur_um": 18.5466340412
      }
     ],
     "clipped_n": [
@@ -6276,7 +6390,13 @@
     "sensor": "S15796-2048",
     "slit_part": "S50R",
     "fiber": "M15L01",
-    "trace": true
+    "trace": true,
+    "lens_scale": 1.0,
+    "stop_mm": null,
+    "flattener_f": null,
+    "flattener_gap": null,
+    "sensor_tilt_deg": null,
+    "sensor_distance": null
    },
    "G": 600,
    "recommended": 600,
@@ -6682,7 +6802,13 @@
     "sensor": "TCD1304DG",
     "slit_part": null,
     "fiber": "M14L01",
-    "trace": true
+    "trace": true,
+    "lens_scale": 1.0,
+    "stop_mm": null,
+    "flattener_f": null,
+    "flattener_gap": null,
+    "sensor_tilt_deg": null,
+    "sensor_distance": null
    },
    "G": 300,
    "recommended": 300,
@@ -6703,7 +6829,7 @@
     "fold2": 0.0,
     "resolution_image": 3.32192243967,
     "resolution_grating": 0.0810133728557,
-    "resolution": 5.39117975879,
+    "resolution": 5.39117975878,
     "mirrors_clear": true,
     "resolution_aberration": 4.24536068312,
     "aberration_wl": [
@@ -6721,12 +6847,12 @@
      4.24536068312,
      1.45497324962,
      1.1784054279,
-     1.10219962801,
+     1.10219962802,
      1.10068739835,
      1.63549473579,
      2.52745360238,
-     3.36211656741,
-     3.74376879431
+     3.3621165674,
+     3.7437687943
     ]
    },
    "warnings": [
@@ -6833,9 +6959,9 @@
      0.0,
      0.0,
      0.0,
-     0.00163513487754,
+     0.00163513487753,
      0.26446065355,
-     6.73380473595e-11,
+     6.73380473585e-11,
      0.00714033009666,
      0.000210650628952,
      0.0,
@@ -6847,10 +6973,10 @@
      0.0,
      0.0,
      0.539342314143,
-     5.96562807035e-10,
-     1.39454466071e-09,
+     5.96562807036e-10,
+     1.3945446607e-09,
      1.55415198621,
-     4.63668782358e-11,
+     4.63668782354e-11,
      0.0,
      0.0,
      0.0,
@@ -6859,7 +6985,7 @@
      0.0,
      0.0,
      0.0,
-     0.0541349670789,
+     0.0541349670788,
      0.0129691743142,
      0.0,
      0.0,
@@ -6890,7 +7016,7 @@
      "mean": [
       -6.91297037593,
       -3.47182887183,
-      2.87863896222e-05,
+      2.87863896201e-05,
       3.47620065751,
       6.92903502676
      ],
@@ -6921,10 +7047,10 @@
      1.1784054279,
      1.10068739835,
      2.52745360238,
-     3.74376879431
+     3.7437687943
     ],
     "total": [
-     5.39089301062,
+     5.39089301061,
      3.52543661155,
      3.50046348512,
      4.1751246174,
@@ -6950,7 +7076,7 @@
       "wl": 400.0,
       "n": 59,
       "n_rays": 127,
-      "rms_x": 88.8698839954,
+      "rms_x": 88.8698839953,
       "rms_y": 36.3039561816,
       "rms_r": 95.9991328908,
       "geo": 347.464409657,
@@ -6971,7 +7097,7 @@
       "geo": 32.2313132516,
       "airy": 4.46223740655,
       "aberration_nm": 0.773712404504,
-      "centroid_mm": 1.29138863722e-05,
+      "centroid_mm": 1.2913886358e-05,
       "z_mm": 0.0,
       "defocus_mm": 0.0,
       "defocus_blur_um": 0.0
@@ -6981,15 +7107,15 @@
       "n": 69,
       "n_rays": 127,
       "rms_x": 49.2321420428,
-      "rms_y": 61.5043525083,
-      "rms_r": 78.7819090121,
+      "rms_y": 61.5043525082,
+      "rms_r": 78.781909012,
       "geo": 139.441607876,
       "airy": 5.7064237553,
       "aberration_nm": 2.512920002,
       "centroid_mm": 6.92074821894,
       "z_mm": 0.0,
       "defocus_mm": -1.86537622297,
-      "defocus_blur_um": 279.164563084
+      "defocus_blur_um": 279.164563083
      }
     ]
    },
@@ -7005,7 +7131,7 @@
       "rms_r": 155.987955189,
       "geo": 375.987239627,
       "airy": 3.23647712304,
-      "aberration_nm": 5.75528097609,
+      "aberration_nm": 5.75528097608,
       "centroid_mm": -6.89174492648,
       "z_mm": -2.97597416406,
       "defocus_mm": -1.86537622297,
@@ -7015,13 +7141,13 @@
       "wl": 550.0,
       "n": 102,
       "n_rays": 127,
-      "rms_x": 17.6940390988,
-      "rms_y": 19.0178906165,
-      "rms_r": 25.9761271773,
-      "geo": 48.2536647576,
+      "rms_x": 17.6940390989,
+      "rms_y": 19.0178906166,
+      "rms_r": 25.9761271774,
+      "geo": 48.2536647577,
       "airy": 4.46223740655,
-      "aberration_nm": 0.904228111831,
-      "centroid_mm": 0.00511280081347,
+      "aberration_nm": 0.904228111833,
+      "centroid_mm": 0.00511280081346,
       "z_mm": -3.01256338623,
       "defocus_mm": 0.0,
       "defocus_blur_um": 0.0
@@ -7031,15 +7157,15 @@
       "n": 77,
       "n_rays": 127,
       "rms_x": 46.7225000745,
-      "rms_y": 54.2524205302,
-      "rms_r": 71.5983040763,
+      "rms_y": 54.2524205301,
+      "rms_r": 71.5983040762,
       "geo": 119.502997685,
       "airy": 5.7064237553,
-      "aberration_nm": 2.38231628989,
+      "aberration_nm": 2.38231628988,
       "centroid_mm": 6.93312786808,
       "z_mm": -2.99842867536,
       "defocus_mm": -1.86537622297,
-      "defocus_blur_um": 279.164563084
+      "defocus_blur_um": 279.164563083
      }
     ],
     "clipped_n": [
@@ -7112,7 +7238,13 @@
     "sensor": null,
     "slit_part": null,
     "fiber": null,
-    "trace": true
+    "trace": true,
+    "lens_scale": 1.0,
+    "stop_mm": null,
+    "flattener_f": null,
+    "flattener_gap": null,
+    "sensor_tilt_deg": null,
+    "sensor_distance": null
    },
    "G": 600,
    "recommended": 600,
@@ -7616,6 +7748,20 @@
     12.5
    ]
   },
+  "AC254-045-B": {
+   "forward": [
+    45.0002905444,
+    44.680849008,
+    40.6354522045,
+    7.8
+   ],
+   "reverse": [
+    45.0002905444,
+    40.6354522045,
+    44.680849008,
+    7.8
+   ]
+  },
   "AC254-050-A": {
    "forward": [
     50.1669297384,
@@ -7853,6 +7999,7 @@
   "EO-49-364",
   "AC254-030-A",
   "AC254-040-A",
+  "AC254-045-B",
   "AC254-050-A",
   "AC254-075-A",
   "AC254-100-A",

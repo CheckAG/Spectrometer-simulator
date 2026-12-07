@@ -51,6 +51,10 @@ links, so a design opened in one can be carried over to the other.
   efficiency, mounted slits, fibres, and the TCD1304 / S15796 sensors. A light budget
   follows the light from fibre to pixel, and the parts list links each part.
 - **Image quality**: spot diagrams (3-D trace), RMS spot size and resolution across the span.
+- **Field-corrected cameras** (lens layouts): a plano-cylindrical field flattener after F2, a set
+  sensor tilt and distance, an aperture stop in the collimated beam, and catalogue lenses scaled
+  to another focal length. Together they reproduce the JASPER 500–1000 nm BeamFour design
+  (`tests/test_layout.py`).
 - **Share & export**: every input lives in the URL; the design downloads as JSON.
 
 ![Czerny–Turner ray trace in the classic app](img/czerny_turner.png)
